@@ -3,6 +3,7 @@ const fs = require('fs').promises;
 const { Logger } = require('../utils/logger');
 const { AIVideoGenerator } = require('../utils/ai-video-generator');
 const { SceneRepairService } = require('../utils/scene-repair-service');
+const { probeMedia, getMediaDuration } = require('../utils/ffmpeg');
 
 class ProductionManagementAgent {
   constructor(db, credentials) {
@@ -219,8 +220,24 @@ class ProductionManagementAgent {
   }
 
   async processThumbnail(thumbnail, script) {
+    // The ThumbnailDesignerAgent has already created the selected Noir Trace thumbnail.
+    // Preserve that exact asset instead of replacing it with a second, unrelated generation.
+    if (thumbnail?.path && await fs.access(thumbnail.path).then(() => true).catch(() => false)) {
+      const productionThumbnailPath = path.join(__dirname, '..', 'data', 'assets', `thumbnail_${Date.now()}.jpg`);
+      const originalBuffer = await fs.readFile(thumbnail.path);
+      await fs.mkdir(path.dirname(productionThumbnailPath), { recursive: true });
+      await fs.writeFile(productionThumbnailPath, originalBuffer);
+      return {
+        path: productionThumbnailPath,
+        originalPath: thumbnail.path,
+        dimensions: thumbnail.dimensions || { width: 1280, height: 720 },
+        fileSize: originalBuffer.length,
+        generatedWith: 'ThumbnailDesignerAgent'
+      };
+    }
+
     try {
-      // Try to generate AI thumbnail first
+      // Only use the secondary generator when the designed thumbnail is unavailable.
       const thumbnailScript = thumbnail.script || script || { title: thumbnail.title || 'Untitled Video' };
       const aiThumbnail = await this.aiVideoGenerator.generateThumbnail(thumbnailScript, 'ethereal');
 
@@ -607,15 +624,71 @@ class ProductionManagementAgent {
       }
 
       // Get file stats
-      const stats = await fs.stat(finalVideoPath);
       
+// Verify the actual rendered MP4 before accepting it.
+const stats = await fs.stat(producedPath);
+
+if (!stats.isFile() || stats.size === 0) {
+  throw new Error('Final video is missing or empty');
+}
+
+const media = await probeMedia(producedPath);
+
+if (!media.hasVideo) {
+  throw new Error('Final video has no video stream');
+}
+
+if (
+  media.width !== 1920 ||
+  media.height !== 1080
+) {
+  throw new Error(
+    `Invalid video resolution: ${media.width}x${media.height}. Expected 1920x1080.`
+  );
+}
+
+if (narrationReady && !media.hasAudio) {
+  throw new Error('Final video is missing its narration audio stream');
+}
+
+const expectedDuration = narrationReady
+  ? await getMediaDuration(productionData.assets.audio.path)
+  : Number(productionData.estimatedDuration);
+
+if (!Number.isFinite(expectedDuration) || expectedDuration <= 0) {
+  throw new Error('Unable to determine the expected final video duration');
+}
+
+const durationTolerance = Math.max(2, expectedDuration * 0.01);
+
+if (Math.abs(media.duration - expectedDuration) > durationTolerance) {
+  throw new Error(
+    `Final video duration mismatch: rendered ${media.duration.toFixed(2)}s, ` +
+    `expected ${expectedDuration.toFixed(2)}s, tolerance ${durationTolerance.toFixed(2)}s`
+  );
+}
+
+this.logger.info(
+  `Final MP4 verified: ${media.width}x${media.height}, ` +
+  `${media.duration.toFixed(2)}s, audio=${media.hasAudio}`
+);
+
       productionData.assets.finalVideo = {
         path: finalVideoPath,
         fileSize: stats.size,
-        duration: productionData.estimatedDuration,
-        generatedWith: 'AI',
-        resolution: '1920x1080',
-        format: 'mp4',
+		duration: media.duration,
+		generatedWith: 'AI',
+		resolution: `${media.width}x${media.height}`,
+		format: 'mp4',
+		validation: {
+		verified: true,
+		hasVideo: media.hasVideo,
+		hasAudio: media.hasAudio,
+		videoCodec: media.videoCodec,
+		audioCodec: media.audioCodec,
+		frameRate: media.frameRate,
+		verifiedAt: new Date().toISOString()
+},
         provider: this.aiVideoGenerator.lastVideoResult || { actualProvider: 'slideshow', model: 'local-ffmpeg' }
       };
       productionData.containsSyntheticMedia = Boolean(

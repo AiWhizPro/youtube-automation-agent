@@ -375,17 +375,29 @@ class AIVideoGenerator {
   }
 
   enhanceVisualPrompt(prompt, style) {
+    // "ethereal" remains accepted for compatibility with existing callers, but
+    // maps to the Noir Trace documentary identity instead of a fantasy aesthetic.
+    const noirTraceStyle = [
+      'cinematic investigative documentary reconstruction',
+      'photorealistic and grounded, restrained low-key lighting',
+      'obsidian #0B0D12 and slate #1C2430 shadows',
+      'subtle steel-blue #4682B4 edge light and a restrained muted-gold #D4AF37 focal detail',
+      'one clear visual subject, realistic environment, strong composition',
+      'no text, no letters, no logos, no watermark, no fabricated readable documents',
+      'no sensational gore, no fantasy effects, no cartoon styling'
+    ].join(', ');
     const styleEnhancements = {
-      ethereal: "ethereal, dreamy, mystical, soft lighting, floating particles, cosmic background",
-      modern: "modern, clean, minimalist, professional, sleek design, contemporary",
-      animated: "animated style, cartoon, vibrant colors, expressive, dynamic",
-      cinematic: "cinematic lighting, dramatic, movie poster style, high contrast",
-      abstract: "abstract art, geometric shapes, gradient colors, artistic composition"
+      ethereal: noirTraceStyle,
+      'noir-trace': noirTraceStyle,
+      cinematic: noirTraceStyle,
+      modern: `${noirTraceStyle}, clean documentary composition`,
+      animated: `${noirTraceStyle}, subtle editorial illustration only when a literal reconstruction is unsuitable`,
+      abstract: `${noirTraceStyle}, restrained symbolic visual metaphor when a literal reconstruction is unsuitable`
     };
 
     const normalizedStyle = String(style || '').trim().toLowerCase();
-    const enhancement = styleEnhancements[normalizedStyle] || String(style || '').trim() || styleEnhancements.ethereal;
-    return `${prompt}, ${enhancement}, high quality, 16:9 aspect ratio, digital art`;
+    const enhancement = styleEnhancements[normalizedStyle] || noirTraceStyle;
+    return `${prompt}, ${enhancement}, high quality, widescreen 16:9 composition`;
   }
 
   async downloadImage(url, outputPath) {
@@ -566,16 +578,16 @@ class AIVideoGenerator {
       const page = await browser.newPage();
       await page.setViewportSize({ width: 1920, height: 1080 });
 
-      // Create HTML for slideshow (only real image files can be embedded)
+      // Use the narration duration to build a visual timeline before capturing stills.
       const imageAssets = await this.filterImageAssets(visualAssets);
-      await page.setContent(this.createSlideshowHTML(script, imageAssets));
+      const duration = await this.resolveSlideshowDuration(script, audioPath);
+      await page.setContent(this.createSlideshowHTML(script, imageAssets, duration));
 
-      // Freeze CSS transitions/animations so each still is captured fully rendered
+      // Freeze CSS transitions/animations so each still is captured fully rendered.
       await page.addStyleTag({ content: '* { transition: none !important; animation: none !important; }' });
-      await page.waitForTimeout(1000); // Wait for assets to load
+      await page.waitForTimeout(1000);
 
-      // Capture ONE still per slide instead of screenshotting at 30fps —
-      // FFmpeg turns the stills into a crossfaded video in seconds.
+      // Each narration beat becomes its own visual scene (normally about 5–8 seconds).
       const slideCount = await page.evaluate(() => document.querySelectorAll('.slide').length);
       await fs.mkdir(slidesDir, { recursive: true });
 
@@ -593,7 +605,6 @@ class AIVideoGenerator {
       }
 
       const videoPath = outputPath.replace('.mp4', '_visual.mp4');
-      const duration = await this.resolveSlideshowDuration(script, audioPath);
       await this.renderSlidesToVideo(stills, duration, videoPath);
 
       // Add audio
@@ -616,40 +627,52 @@ class AIVideoGenerator {
   }
 
   async renderSlidesToVideo(stills, totalDuration, videoPath) {
-    if (stills.length === 0) {
+    if (!Array.isArray(stills) || stills.length === 0) {
       throw new Error('No slides to render');
     }
 
-    const fade = 0.5;
-    const overlapDuration = fade * Math.max(0, stills.length - 1);
-    const perSlide = Math.max(2, (totalDuration + overlapDuration) / stills.length);
+    const duration = Math.max(0.5, this.parseDurationSeconds(totalDuration));
+    const fade = stills.length > 1
+      ? Math.min(0.55, Math.max(0.2, duration / (stills.length * 5)))
+      : 0;
+    // Account for every overlap so the visual track matches the narration length.
+    const perSlide = stills.length === 1
+      ? duration
+      : (duration + fade * (stills.length - 1)) / stills.length;
 
     const args = ['-y'];
     for (const still of stills) {
-      args.push('-loop', '1', '-t', perSlide.toFixed(2), '-framerate', '30', '-i', still);
+      args.push('-loop', '1', '-t', perSlide.toFixed(3), '-framerate', '30', '-i', still);
     }
 
     if (stills.length === 1) {
-      args.push('-vf', 'format=yuv420p', '-c:v', 'libx264', videoPath);
+      args.push('-vf', 'fps=30,format=yuv420p', '-t', duration.toFixed(3), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', videoPath);
       await runFFmpeg(args);
       return videoPath;
     }
 
-    // Chain crossfades: transition k starts fade seconds before slide k ends
+    // Alternate restrained documentary-style transitions rather than using the
+    // same fade for every cut. All inputs share the same size and frame rate.
+    const transitions = ['fade', 'smoothleft', 'dissolve', 'wipeleft', 'smoothright'];
     const filters = [];
-    let prev = '[0:v]';
+    let previous = '[0:v]';
     for (let i = 1; i < stills.length; i++) {
-      const out = `[v${i}]`;
-      const offset = (i * (perSlide - fade)).toFixed(2);
-      filters.push(`${prev}[${i}:v]xfade=transition=fade:duration=${fade}:offset=${offset}${out}`);
-      prev = out;
+      const output = `[v${i}]`;
+      const offset = (i * (perSlide - fade)).toFixed(3);
+      const transition = transitions[(i - 1) % transitions.length];
+      filters.push(
+        `${previous}[${i}:v]xfade=transition=${transition}:duration=${fade.toFixed(3)}:offset=${offset}${output}`
+      );
+      previous = output;
     }
-    filters.push(`${prev}format=yuv420p[vfinal]`);
+    filters.push(`${previous}fps=30,format=yuv420p[vfinal]`);
 
     args.push(
       '-filter_complex', filters.join(';'),
       '-map', '[vfinal]',
+      '-t', duration.toFixed(3),
       '-c:v', 'libx264',
+      '-pix_fmt', 'yuv420p',
       '-r', '30',
       videoPath
     );
@@ -687,208 +710,230 @@ class AIVideoGenerator {
     return images;
   }
 
-  createSlideshowHTML(script, visualAssets) {
+  escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, character => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    })[character]);
+  }
+
+  getNarrationSegments(script = {}) {
+    const segments = [];
+    const addSegment = (title, value, sectionIndex) => {
+      const text = Array.isArray(value)
+        ? value.filter(item => typeof item === 'string').join(' ')
+        : typeof value === 'string' ? value : '';
+      const cleaned = text.replace(/\s+/g, ' ').trim();
+      if (cleaned) segments.push({ title: title || 'The investigation', text: cleaned, sectionIndex });
+    };
+
+    if (script.hook) addSegment('The hook', script.hook.text || script.hook, 0);
+    if (script.introduction) {
+      addSegment('The case', [script.introduction.greeting, script.introduction.topicIntro].filter(Boolean), 0);
+    }
+
+    const sections = Array.isArray(script.mainContent?.sections) ? script.mainContent.sections : [];
+    sections.forEach((section, index) => {
+      let content = section?.content;
+      if (Array.isArray(content)) content = content.filter(line => typeof line === 'string').join(' ');
+      if (!content && Array.isArray(section?.items)) {
+        content = section.items.map(item => [item?.title, item?.description].filter(Boolean).join('. ')).join(' ');
+      }
+      if (!content && Array.isArray(section?.steps)) {
+        content = section.steps.map(step => [step?.title, step?.description].filter(Boolean).join('. ')).join(' ');
+      }
+      addSegment(section?.title || `Investigation ${index + 1}`, content, index);
+    });
+
+    if (script.conclusion) {
+      addSegment('What remains unanswered', [
+        script.conclusion.finalThought,
+        script.conclusion.callToAction
+      ].filter(Boolean), Math.max(0, sections.length - 1));
+    }
+
+    // Older script shapes may store narration in a single body/content field.
+    if (!segments.length) {
+      addSegment('The investigation', script.narration || script.content || script.body || '', 0);
+    }
+    return segments;
+  }
+
+  buildNarrationScenes(script, targetSeconds = 7) {
+    const targetWords = Math.max(12, Math.round((150 / 60) * targetSeconds));
+    const scenes = [];
+    const segments = this.getNarrationSegments(script);
+
+    for (const segment of segments) {
+      const sentences = segment.text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [segment.text];
+      let words = [];
+      const flush = () => {
+        if (!words.length) return;
+        scenes.push({
+          title: segment.title,
+          text: words.join(' ').trim(),
+          sectionIndex: segment.sectionIndex
+        });
+        words = [];
+      };
+
+      for (const sentence of sentences) {
+        const sentenceWords = sentence.trim().split(/\s+/).filter(Boolean);
+        if (!sentenceWords.length) continue;
+
+        // Split unusually long sentences without dropping narration words.
+        for (let offset = 0; offset < sentenceWords.length; offset += targetWords) {
+          const piece = sentenceWords.slice(offset, offset + targetWords);
+          if (words.length && words.length + piece.length > targetWords + 5) flush();
+          words.push(...piece);
+          if (words.length >= targetWords) flush();
+        }
+      }
+      flush();
+    }
+
+    // Avoid a very short final card when it can be joined to the preceding beat.
+    if (scenes.length > 1) {
+      const lastWordCount = scenes[scenes.length - 1].text.split(/\s+/).length;
+      const previous = scenes[scenes.length - 2];
+      if (lastWordCount < 7 && previous.sectionIndex === scenes[scenes.length - 1].sectionIndex) {
+        previous.text = `${previous.text} ${scenes[scenes.length - 1].text}`.trim();
+        scenes.pop();
+      }
+    }
+    return scenes;
+  }
+
+  createSlideshowHTML(script, visualAssets, totalDuration) {
+    const title = this.escapeHtml(script?.title || 'Noir Trace Investigation');
+    const scenes = this.buildNarrationScenes(script);
+    const contentSlides = this.generateContentSlides(script, visualAssets, scenes);
     return `
 <!DOCTYPE html>
 <html>
 <head>
-    <style>
-        body {
-            margin: 0;
-            padding: 0;
-            width: 1920px;
-            height: 1080px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            font-family: 'Arial', sans-serif;
-            overflow: hidden;
-        }
-        
-        .slide {
-            position: absolute;
-            width: 100%;
-            height: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            opacity: 0;
-            transition: opacity 2s ease-in-out;
-        }
-        
-        .slide.active {
-            opacity: 1;
-        }
-        
-        .content {
-            position: relative;
-            z-index: 2;
-            text-align: center;
-            color: white;
-            max-width: 80%;
-        }
-        
-        h1 {
-            font-size: 72px;
-            margin-bottom: 30px;
-            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
-        }
-        
-        h2 {
-            font-size: 48px;
-            margin-bottom: 20px;
-            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
-        }
-        
-        p {
-            font-size: 36px;
-            line-height: 1.4;
-            text-shadow: 1px 1px 2px rgba(0,0,0,0.5);
-        }
-        
-        .background-image {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            z-index: 0;
-        }
-
-        /* Darkens the image just enough to keep the slide text readable */
-        .scrim {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.6) 100%);
-            z-index: 1;
-        }
-
-        .particles {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            z-index: -1;
-        }
-        
-        .particle {
-            position: absolute;
-            background: rgba(255,255,255,0.8);
-            border-radius: 50%;
-            animation: float 6s ease-in-out infinite;
-        }
-        
-        @keyframes float {
-            0%, 100% { transform: translateY(0px); }
-            50% { transform: translateY(-20px); }
-        }
-    </style>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 0; width: 1920px; height: 1080px;
+      background: #0B0D12; color: #FFFFFF;
+      font-family: 'Montserrat', 'Inter', 'Segoe UI', Arial, sans-serif;
+      overflow: hidden;
+    }
+    .slide {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      display: flex; align-items: center; justify-content: flex-start;
+      opacity: 0; background: #0B0D12;
+    }
+    .slide.active { opacity: 1; }
+    .background-image {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 0;
+    }
+    .scrim {
+      position: absolute; inset: 0; z-index: 1;
+      background: linear-gradient(90deg, rgba(11,13,18,.94) 0%, rgba(11,13,18,.72) 52%, rgba(11,13,18,.25) 100%),
+                  linear-gradient(0deg, rgba(11,13,18,.62), transparent 60%);
+    }
+    .content {
+      position: relative; z-index: 2; width: 72%; max-width: 1420px;
+      margin-left: 8%; padding: 54px 64px;
+      border-left: 8px solid #D4AF37;
+      background: linear-gradient(90deg, rgba(11,13,18,.56), rgba(28,36,48,.12));
+      text-align: left;
+    }
+    .brand {
+      color: #D4AF37; font-family: 'IBM Plex Mono', Consolas, monospace;
+      font-size: 23px; letter-spacing: 7px; text-transform: uppercase;
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      color: #4682B4; font-family: 'IBM Plex Mono', Consolas, monospace;
+      font-size: 24px; letter-spacing: 3px; text-transform: uppercase;
+      margin-bottom: 24px;
+    }
+    h1 {
+      color: #FFFFFF; font-size: 76px; line-height: 1.08;
+      font-weight: 800; margin: 0; max-width: 1300px;
+      text-shadow: 0 4px 24px rgba(0,0,0,.7);
+    }
+    h2 {
+      color: #FFFFFF; font-size: 48px; line-height: 1.12;
+      font-weight: 750; margin: 0 0 24px;
+      text-shadow: 0 3px 18px rgba(0,0,0,.75);
+    }
+    p {
+      color: #E7EAF0; font-size: 34px; line-height: 1.38;
+      font-weight: 500; margin: 0; max-width: 1260px;
+      text-shadow: 0 2px 12px rgba(0,0,0,.8);
+    }
+    .gold-rule { width: 170px; height: 7px; background: #D4AF37; margin-top: 34px; }
+    .footer {
+      position: absolute; z-index: 3; right: 70px; bottom: 46px;
+      color: #A7ADB7; font: 20px 'IBM Plex Mono', Consolas, monospace;
+      letter-spacing: 3px;
+    }
+  </style>
 </head>
 <body>
-    <div class="particles"></div>
-    
-    <!-- Title Slide -->
-    <div class="slide active">
-        ${visualAssets[0] ? `<img class="background-image" src="${visualAssets[0]}" /><div class="scrim"></div>` : ''}
-        <div class="content">
-            <h1>${script.title}</h1>
-        </div>
+  <div class="slide active">
+    ${visualAssets[0] ? `<img class="background-image" src="${visualAssets[0]}" alt=""><div class="scrim"></div>` : ''}
+    <div class="content">
+      <div class="brand">NOIR TRACE</div>
+      <div class="eyebrow">Evidence • Timeline • Unanswered Questions</div>
+      <h1>${title}</h1>
+      <div class="gold-rule"></div>
     </div>
+    <div class="footer">CASE FILE / 001</div>
+  </div>
 
-    ${this.generateContentSlides(script, visualAssets).join('')}
+  ${contentSlides.join('')}
 
-    <!-- Subscribe Slide -->
-    <div class="slide">
-        <div class="content">
-            <h2>Thanks for watching</h2>
-            <p>Subscribe for more videos like this</p>
-        </div>
+  <div class="slide">
+    <div class="content">
+      <div class="brand">NOIR TRACE</div>
+      <div class="eyebrow">The investigation continues</div>
+      <h2>Some questions remain unanswered.</h2>
+      <p>Subscribe for evidence-led investigations into unsettling mysteries.</p>
+      <div class="gold-rule"></div>
     </div>
-    
-    <script>
-        // Create floating particles
-        function createParticles() {
-            const container = document.querySelector('.particles');
-            for (let i = 0; i < 20; i++) {
-                const particle = document.createElement('div');
-                particle.className = 'particle';
-                particle.style.left = Math.random() * 100 + '%';
-                particle.style.top = Math.random() * 100 + '%';
-                particle.style.width = (Math.random() * 4 + 2) + 'px';
-                particle.style.height = particle.style.width;
-                particle.style.animationDelay = Math.random() * 6 + 's';
-                container.appendChild(particle);
-            }
-        }
-        
-        let currentSlide = 0;
-        const slides = document.querySelectorAll('.slide');
-        
-        function advanceAnimation() {
-            slides[currentSlide].classList.remove('active');
-            currentSlide = (currentSlide + 1) % slides.length;
-            slides[currentSlide].classList.add('active');
-        }
-        
-        window.advanceAnimation = advanceAnimation;
-        createParticles();
-    </script>
+  </div>
 </body>
 </html>`;
   }
 
-  generateContentSlides(script, visualAssets) {
-    const slides = [];
-    
-    if (script.mainContent && script.mainContent.sections) {
-      script.mainContent.sections.forEach((section, index) => {
-        const assetIndex = Math.min(index + 1, visualAssets.length - 1);
-        
-        slides.push(`
+  generateContentSlides(script, visualAssets, scenes = this.buildNarrationScenes(script)) {
+    return scenes.map((scene, index) => {
+      const imageIndex = visualAssets.length
+        ? (scene.sectionIndex % visualAssets.length)
+        : -1;
+      const image = imageIndex >= 0 ? visualAssets[imageIndex] : null;
+      const heading = this.escapeHtml(scene.title);
+      const narrationBeat = this.escapeHtml(scene.text);
+      return `
         <div class="slide">
-            ${visualAssets[assetIndex] ? `<img class="background-image" src="${visualAssets[assetIndex]}" /><div class="scrim"></div>` : ''}
-            <div class="content">
-                <h2>${section.title}</h2>
-                ${this.formatSectionContent(section)}
-            </div>
-        </div>`);
-      });
-    }
-    
-    return slides;
+          ${image ? `<img class="background-image" src="${image}" alt=""><div class="scrim"></div>` : ''}
+          <div class="content">
+            <div class="brand">NOIR TRACE</div>
+            <div class="eyebrow">Investigation / ${String(index + 1).padStart(3, '0')}</div>
+            <h2>${heading}</h2>
+            <p>${narrationBeat}</p>
+            <div class="gold-rule"></div>
+          </div>
+          <div class="footer">EVIDENCE • TIMELINE • QUESTIONS</div>
+        </div>`;
+    });
   }
 
   formatSectionContent(section) {
-    if (section.items && Array.isArray(section.items)) {
-      return section.items.slice(0, 3).map(item => 
-        `<p>${item.number}. ${item.title}</p>`
-      ).join('');
-    }
-    
-    if (section.steps && Array.isArray(section.steps)) {
-      return section.steps.slice(0, 3).map(step => 
-        `<p>${step.title}</p>`
-      ).join('');
-    }
-    
-    // Script writers store spoken lines as an array of strings
-    if (Array.isArray(section.content)) {
-      return section.content
-        .filter(line => typeof line === 'string' && line.trim())
-        .slice(0, 3)
-        .map(line => `<p>${line.slice(0, 120)}${line.length > 120 ? '...' : ''}</p>`)
-        .join('');
-    }
-
-    if (typeof section.content === 'string') {
-      return `<p>${section.content.slice(0, 200)}${section.content.length > 200 ? '...' : ''}</p>`;
-    }
-
-    return '';
+    const text = Array.isArray(section?.content)
+      ? section.content.filter(line => typeof line === 'string').join(' ')
+      : typeof section?.content === 'string' ? section.content : '';
+    return text ? `<p>${this.escapeHtml(text.slice(0, 220))}</p>` : '';
   }
 
   calculateScriptDuration(script) {
@@ -1006,16 +1051,30 @@ class AIVideoGenerator {
         return await this.simulateThumbnailGeneration(script, style);
       }
 
-      const prompt = `YouTube thumbnail for "${script.title}", ${style} style, eye-catching, high contrast text, professional design, clickable, engaging`;
+      const prompt = [
+        `Cinematic documentary mystery thumbnail background for the case: ${script?.title || 'an unresolved mystery'}.`,
+        'Noir Trace channel identity: near-black obsidian #0B0D12 and slate #1C2430 atmosphere, restrained steel-blue #4682B4 edge lighting, one distinctive muted-gold #D4AF37 focal clue.',
+        'Photorealistic investigative documentary still, dramatic but credible lighting, strong single focal subject, clean negative space for separately added headline text.',
+        'No text, no letters, no typography, no logos, no watermark, no fake documents, no fabricated evidence, no sensational gore.',
+        'Wide 16:9 composition, important subject safely inside the frame.'
+      ].join(' ');
       const thumbnailPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail_${Date.now()}.png`);
 
       await this.generateImage(prompt, thumbnailPath);
-      const metadata = await sharp(thumbnailPath).metadata();
+      // Standardise generated output for YouTube. Headline text is added separately
+      // by the thumbnail designer, never baked into the generated image.
+      const normalizedPath = thumbnailPath.replace(/\.png$/i, '_1280x720.png');
+      await sharp(thumbnailPath)
+        .resize(1280, 720, { fit: 'cover', position: 'attention' })
+        .png()
+        .toFile(normalizedPath);
+      await fs.unlink(thumbnailPath).catch(() => {});
+      const metadata = await sharp(normalizedPath).metadata();
 
       return {
-        path: thumbnailPath,
+        path: normalizedPath,
         dimensions: { width: metadata.width, height: metadata.height },
-        fileSize: await this.getFileSize(thumbnailPath)
+        fileSize: await this.getFileSize(normalizedPath)
       };
     } catch (error) {
       this.logger.error('Thumbnail generation failed:', error);

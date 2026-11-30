@@ -262,25 +262,16 @@ class YouTubeAutomationAgent {
         return { valid: false, status: 400, error: 'style must be a string' };
       }
 
-      const allowedStyles = new Set([
-        'tutorial',
-        'explainer',
-        'list',
-        'review',
-        'story',
-        'educational',
-        'informative',
-        'engaging',
-        'professional',
-        'ethereal'
-      ]);
-      const style = body.style.trim();
+      const style = body.style.trim().toLowerCase();
 
       if (style.length > 50) {
         return { valid: false, status: 400, error: 'style must be 50 characters or less' };
       }
+      if (style && style !== 'story') {
+        return { valid: false, status: 400, error: 'Noir Trace supports Story format only' };
+      }
 
-      value.style = allowedStyles.has(style.toLowerCase()) ? style.toLowerCase() : style || null;
+      value.style = style || 'story';
     }
 
     if (!['short', 'medium', 'long'].includes(value.length)) {
@@ -333,14 +324,14 @@ class YouTubeAutomationAgent {
       }
       return value;
     };
-    const defaultFormat = text('defaultFormat', current.default_format || 'explainer', 20).toLowerCase();
+    const defaultFormat = text('defaultFormat', current.default_format || 'story', 20).toLowerCase();
+    if (defaultFormat !== 'story') {
+    throw new Error('Noir Trace supports Story format only');
+    }
     const defaultLength = text('defaultLength', current.default_length || 'medium', 20).toLowerCase();
     const status = text('status', current.status || 'draft', 20).toLowerCase();
     const primaryKpi = text('primaryKpi', current.primary_kpi || 'views', 30).toLowerCase();
     const outcomeCurrency = text('outcomeCurrency', current.outcome_currency || 'USD', 3).toUpperCase();
-    if (!['explainer', 'tutorial', 'list', 'review', 'story'].includes(defaultFormat)) {
-      throw new Error('defaultFormat is not supported');
-    }
     if (!['short', 'medium', 'long'].includes(defaultLength)) throw new Error('defaultLength is not supported');
     if (!['draft', 'active', 'paused'].includes(status)) throw new Error('status must be draft, active, or paused');
     if (!['views', 'watch_hours', 'subscribers', 'engagement', 'revenue'].includes(primaryKpi)) {
@@ -1467,11 +1458,10 @@ class YouTubeAutomationAgent {
     // Step 1: Strategy
     const strategy = await this.runGenerationStage(jobId, 'strategy', 10, async () => {
       const generated = await this.agents.strategy.generateContentStrategy(topic);
-      const contentStyles = new Set(['tutorial', 'explainer', 'list', 'review', 'story']);
-      const requestedStyle = style || profile.default_style || null;
-      if (requestedStyle && contentStyles.has(requestedStyle.toLowerCase())) {
-        generated.contentType = requestedStyle.charAt(0).toUpperCase() + requestedStyle.slice(1).toLowerCase();
-      }
+      // Noir Trace is a Story-only channel. Ignore legacy profile defaults and
+      // prevent strategy output from reintroducing other content formats.
+      generated.contentType = 'Story';
+      const requestedStyle = 'story';
       generated.requestedStyle = requestedStyle;
       generated.requestedLengthKey = length;
       generated.requestedLength = lengthLabels[length] || lengthLabels.medium;

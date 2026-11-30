@@ -79,6 +79,81 @@ async function getMediaDuration(filePath) {
   throw new Error(`Could not determine media duration for ${filePath}`);
 }
 
+
+
+async function probeMedia(filePath) {
+  try {
+    const { stdout } = await execFileAsync(getFFprobePath(), [
+      '-v', 'error',
+      '-show_entries',
+      'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate',
+      '-of', 'json',
+      filePath
+    ], { maxBuffer: 8 * 1024 * 1024 });
+
+    const result = JSON.parse(stdout);
+    const streams = Array.isArray(result.streams) ? result.streams : [];
+    const video = streams.find(stream => stream.codec_type === 'video');
+    const audio = streams.find(stream => stream.codec_type === 'audio');
+    const duration = Number(result.format?.duration);
+
+    if (!video || !Number.isFinite(duration) || duration <= 0) {
+      throw new Error('MP4 has no valid video stream or duration');
+    }
+
+    return {
+      duration,
+      hasVideo: true,
+      hasAudio: Boolean(audio),
+      videoCodec: video.codec_name || null,
+      audioCodec: audio?.codec_name || null,
+      width: Number(video.width) || null,
+      height: Number(video.height) || null,
+      frameRate: video.avg_frame_rate || video.r_frame_rate || null
+    };
+  } catch (probeError) {
+    try {
+      await runFFmpeg(['-i', filePath]);
+    } catch (error) {
+      const output = String(error.stderr || error.stdout || '');
+      const durationMatch = output.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/i);
+      const videoMatch = output.match(/Stream #\d+:\d+[^:\r\n]*:\s*Video:\s*([^,\r\n]+)/i);
+      const audioMatch = output.match(/Stream #\d+:\d+[^:\r\n]*:\s*Audio:\s*([^,\r\n]+)/i);
+      const resolutionMatch = output.match(/,\s*(\d{2,5})x(\d{2,5})(?:[,\s])/);
+      const frameRateMatch = output.match(/,\s*(\d+(?:\.\d+)?)\s*fps/i);
+
+      if (durationMatch && videoMatch) {
+        const duration =
+          Number(durationMatch[1]) * 3600 +
+          Number(durationMatch[2]) * 60 +
+          Number(durationMatch[3]);
+
+        if (Number.isFinite(duration) && duration > 0) {
+          return {
+            duration,
+            hasVideo: true,
+            hasAudio: Boolean(audioMatch),
+            videoCodec: videoMatch[1].trim(),
+            audioCodec: audioMatch?.[1]?.trim() || null,
+            width: resolutionMatch ? Number(resolutionMatch[1]) : null,
+            height: resolutionMatch ? Number(resolutionMatch[2]) : null,
+            frameRate: frameRateMatch ? `${frameRateMatch[1]} fps` : null
+          };
+        }
+      }
+
+      throw new Error(
+        `Media verification failed: FFmpeg could not verify "${filePath}". ` +
+        `FFprobe error: ${probeError.message}. FFmpeg error: ${error.message}`
+      );
+    }
+
+    throw new Error(`Media verification failed: unable to inspect "${filePath}"`);
+  }
+}
+
+
+
 function ffmpegInstallHint() {
   const hints = {
     win32: 'winget install Gyan.FFmpeg (then restart your terminal)',
@@ -90,4 +165,12 @@ function ffmpegInstallHint() {
   return `FFmpeg not found. Install it with: ${platformHint} — or run "npm install" again to fetch the bundled ffmpeg-static binary, or set FFMPEG_PATH to your ffmpeg executable.`;
 }
 
-module.exports = { getFFmpegPath, getFFprobePath, getMediaDuration, checkFFmpeg, runFFmpeg, ffmpegInstallHint };
+module.exports = {
+  getFFmpegPath,
+  getFFprobePath,
+  getMediaDuration,
+  probeMedia,
+  checkFFmpeg,
+  runFFmpeg,
+  ffmpegInstallHint
+};

@@ -46,10 +46,11 @@ class ScriptWriterAgent {
   }
 
   async generateScript(strategy) {
+    strategy = { ...strategy, contentType: 'Story' };
     try {
       this.logger.info(`Generating script for: ${strategy.topic}`);
       
-      const template = this.templates[strategy.contentType.toLowerCase()] || this.templates.explainer;
+      const template = this.templates.story;
       const aiScript = await this.generateScriptWithAI(strategy, template);
       if (aiScript) {
         aiScript.fullScript = this.formatFullScript(aiScript);
@@ -100,84 +101,130 @@ class ScriptWriterAgent {
     }
   }
 
-  async generateScriptWithAI(strategy, template) {
-    if (!this.aiTextService.isAvailable()) {
-      this.logger.info('Using template script generation because no AI text provider is configured');
-      return null;
-    }
 
-    const prompt = `You are writing a YouTube script plan.
-Return only valid JSON with this exact shape:
+async generateScriptWithAI(strategy, template) {
+  if (!this.aiTextService.isAvailable()) {
+    throw new Error('No AI text provider is available. Refusing to generate a generic or unsupported Noir Trace script.');
+  }
+
+  const prompt = `You are the investigative story writer for Noir Trace.
+
+CHANNEL:
+Noir Trace investigates unsolved mysteries, true scary stories, missing persons, disappearances, unexplained events, disturbing historical mysteries, and internet or digital mysteries.
+
+FORMAT:
+Write one complete investigative STORY only. Never write a tutorial, explainer, review, list, guide, or educational lesson.
+
+RETURN ONLY VALID JSON:
 {
   "title": "compelling title under 100 characters",
-  "hook": "opening hook in one sentence",
+  "hook": "strong opening narration based on documented information",
   "sections": [
-    { "title": "section title", "content": ["spoken script bullet"], "duration": 60 }
+    {
+      "title": "short narrative section title",
+      "content": ["complete spoken narration in natural American English"]
+    }
   ],
-  "cta": "clear call to action",
+  "conclusion": "concise evidence-based conclusion that leaves the central unresolved question clear",
+  "cta": "one brief natural invitation to subscribe",
   "claims": [
-    { "text": "specific factual claim a reviewer must verify", "riskLevel": "standard|high", "sourceUrls": ["exact supplied source URL"] }
+    {
+      "text": "specific verifiable factual claim",
+      "riskLevel": "standard or high",
+      "sourceUrls": ["exact URL from supplied research sources"]
+    }
   ]
 }
 
+STORY REQUIREMENTS:
+- Open with the strongest documented detail, contradiction, or unanswered question. No greeting or channel introduction before the hook.
+- Keep the viewer interested throughout the story. Introduce meaningful developments, evidence, contradictions, and unanswered questions as the narrative progresses.
+- Establish a clear chronology wherever the sources support one.
+- Separate confirmed facts, witness accounts, disputed claims, theories, and unknown details.
+- Include credible alternative explanations where relevant.
+- Never invent evidence, quotations, statistics, dates, people, locations, official statements, interviews, or investigative findings.
+- Never claim research experience or access to material that was not supplied.
+- Every section must contribute meaningful information. Do not repeat details or add filler to reach a runtime.
+- Protect private individuals. Do not reveal private contact details or information that could enable someone to identify, locate, or track them.
+- Use only the supplied research sources. Do not invent URLs.
+- If the evidence cannot support the requested length, write a shorter, complete story.
+- End with a concise conclusion and one subscription CTA.
+
+SCRIPT DETAILS:
 Topic: ${strategy.topic}
-Style/content type: ${strategy.contentType}
-Angle: ${strategy.angle}
-Target audience: ${strategy.targetAudience}
-Desired length: ${strategy.requestedLength || process.env.DEFAULT_VIDEO_LENGTH || '8-12 minutes'}
-Tone: ${template.tone}
-Pacing: ${template.pacing}
-Brand voice: ${strategy.brandVoice || 'clear, credible, and engaging'}
-Channel goal: ${strategy.channelGoal || 'help the viewer understand and act'}
-Channel value proposition: ${strategy.channelValueProposition || 'give the viewer practical value'}
-Editorial rationale: ${strategy.planRationale || 'fit the selected topic and audience'}
-Channel constraints: ${strategy.channelConstraints || 'none beyond the factual-safety rules below'}
-Preferred call to action: ${strategy.callToAction || 'invite the viewer to subscribe'}
-Keywords: ${(strategy.keywords || []).join(', ')}
+Investigative angle: ${strategy.angle || 'Reconstruct the case and examine what remains unresolved'}
+Audience: General US audience, ages 25–54
+Requested length: ${strategy.requestedLength || process.env.DEFAULT_VIDEO_LENGTH || '8–12 minutes'}
+Tone: investigative, mysterious, cinematic, suspenseful, credible, professional
+Pacing: dynamic and purposeful
+Channel objective: Investigate unsettling mysteries through evidence, timelines, and credible sources.
+Channel constraints: Evidence-based storytelling, no invented evidence, no unnecessary padding.
+Content pillar: ${strategy.contentPillar || 'Unsolved mysteries and evidence-based investigations'}
 Research sources: ${JSON.stringify(strategy.researchSources || [])}
-Avoid fabricated statistics, unsupported claims, and fake urgency. List every externally verifiable factual claim in claims. Use only exact URLs from Research sources; use an empty sourceUrls array when the supplied sources do not support a claim.`;
 
-    try {
-      const response = await this.aiTextService.generateText(prompt, {
-        maxTokens: 1800,
-        temperature: 0.7
-      });
-      const parsed = this.parseAIJsonResponse(response);
-      const sections = this.normalizeAISections(parsed.sections, strategy);
+Write complete spoken narration, not an outline or writing instructions. Return valid JSON only.`;
 
-      if (!parsed.title || !parsed.hook || sections.length === 0) {
-        throw new Error('AI script response missing required fields');
-      }
+  try {
+    const response = await this.aiTextService.generateText(prompt, {
+      maxTokens: 6000,
+      temperature: 0.55
+    });
 
-      this.logger.info(`Using AI script generation via ${this.aiTextService.providerName}`);
-      return {
-        title: String(parsed.title).slice(0, 100),
-        hook: this.normalizeAIHook(parsed.hook),
-        introduction: await this.generateIntroduction(strategy),
-        mainContent: {
-          sections,
-          totalDuration: this.calculateSectionsDuration(sections)
-        },
-        conclusion: await this.generateConclusion(strategy),
-        callToAction: this.normalizeAICTA(parsed.cta, strategy),
-        duration: this.estimateDuration({ sections }),
-        tone: template.tone,
-        pacing: template.pacing,
-        keywords: strategy.keywords || [],
-        claims: this.normalizeAIClaims(parsed.claims, strategy.researchSources || []),
-        metadata: {
-          strategy,
-          generatedAt: new Date().toISOString(),
-          version: '1.0',
-          generationSource: 'ai'
-        }
-      };
-    } catch (error) {
-      this.logger.warn(`AI script generation failed; using template fallback: ${error.message}`);
-      return null;
+    const parsed = this.parseAIJsonResponse(response);
+    const sections = this.normalizeAISections(parsed.sections, strategy);
+
+    if (!parsed.title || !parsed.hook || sections.length === 0 || !parsed.conclusion) {
+      throw new Error('AI story response is missing its title, hook, narrative sections, or conclusion');
     }
-  }
 
+    const allowedSources = strategy.researchSources || [];
+
+    return {
+      title: String(parsed.title).trim().slice(0, 100),
+      hook: this.normalizeAIHook(parsed.hook),
+      introduction: {
+        greeting: '',
+        topicIntro: '',
+        valueProposition: '',
+        credibility: '',
+        duration: '0:00'
+      },
+      mainContent: {
+        sections,
+        totalDuration: this.calculateSectionsDuration(sections)
+      },
+      conclusion: {
+        type: 'conclusion',
+        title: 'What Remains Unanswered',
+        recap: [],
+        finalThought: String(parsed.conclusion).trim(),
+        duration: '0:00'
+      },
+      callToAction: {
+        type: 'call_to_action',
+        subscribe: String(parsed.cta || 'Subscribe to Noir Trace for more evidence-based investigations.').trim(),
+        like: '',
+        comment: '',
+        nextVideo: '',
+        duration: '0:00'
+      },
+      duration: this.estimateDuration({ sections }),
+      tone: template.tone,
+      pacing: template.pacing,
+      keywords: strategy.keywords || [],
+      claims: this.normalizeAIClaims(parsed.claims, allowedSources),
+      metadata: {
+        strategy,
+        generatedAt: new Date().toISOString(),
+        version: '1.0',
+        generationSource: 'ai'
+      }
+    };
+  } catch (error) {
+    this.logger.error(`No valid Noir Trace AI story was generated: ${error.message}`);
+    throw error;
+  }
+}
   parseAIJsonResponse(response) {
     const text = String(response || '').trim();
     const withoutFences = text

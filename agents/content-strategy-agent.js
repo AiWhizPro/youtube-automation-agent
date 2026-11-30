@@ -228,6 +228,9 @@ class ContentStrategyAgent {
 
   async generateContentStrategy(requestedTopic = null) {
     try {
+      if (requestedTopic && !this.isMysteryRelatedTopic(requestedTopic)) {
+        throw new Error('Noir Trace accepts mystery, true-crime, disappearance, scary-story, and unexplained-event topics only.');
+      }
       let topic, angle, targetAudience, contentType;
 
       const aiStrategy = await this.generateContentStrategyWithAI(requestedTopic);
@@ -332,10 +335,11 @@ class ContentStrategyAgent {
 
   async generateAutonomousPlanWithAI(channelStrategy, research, targetCount) {
     if (!this.aiTextService.isAvailable()) return [];
-    const prompt = `You are the strategy lead for an autonomous YouTube channel.
-Turn the channel strategy and the supplied research signals into a focused content plan.
+    const prompt = `You are the investigative story strategist for Noir Trace.
+Create a focused plan of complete mystery, disappearance, true-scary-story, unexplained-event, or documented historical-investigation videos only.
+Never create tutorials, explainers, lists, reviews, guides, lessons, celebrity stories, movie content, or unrelated entertainment.
 Return only a valid JSON array with exactly ${targetCount} items using this shape:
-[{"topic":"specific video topic","pillar":"one exact content pillar from the supplied strategy","angle":"distinct audience-relevant angle","rationale":"why this advances the channel objective using the supplied evidence","format":"explainer|tutorial|list|review|story","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}]
+[{"topic":"specific mystery or documented case","pillar":"one exact content pillar from the supplied strategy","angle":"evidence-led narrative angle","rationale":"why this advances the channel objective using supplied evidence","format":"story","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}]
 
 Channel objective: ${channelStrategy.objective}
 Audience: ${channelStrategy.audience}
@@ -371,26 +375,26 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
       .map(signal => signal.topic)
       .filter(topic => topic.includes(' ') && topic.length >= 8 && !recent.has(topic.toLowerCase()));
     const pillars = channelStrategy.contentPillars || [];
-    const pillarTopics = pillars.map(pillar => `${pillar}: a practical guide for ${channelStrategy.audience}`);
-    const candidates = [...readableSignals, ...pillarTopics, ...this.getEvergreenFallbackTopics()];
+    const mysterySignals = readableSignals.filter(topic => this.isMysteryRelatedTopic(topic));
+    const candidates = [...mysterySignals, ...this.getEvergreenFallbackTopics()]
+      .filter(topic => !recent.has(String(topic).toLowerCase()));
 
     return candidates.slice(0, targetCount).map((topic, index) => ({
       topic,
       pillar: pillars.find(pillar => topic.toLowerCase().includes(String(pillar).toLowerCase())) || pillars[index % Math.max(1, pillars.length)] || '',
-      angle: `${topic} through the lens of ${channelStrategy.value_proposition || channelStrategy.objective}`,
+      angle: `The documented timeline, available evidence, conflicting accounts, and unanswered questions surrounding ${topic}`,
       rationale: readableSignals.includes(topic)
         ? 'Matches a current YouTube or configured competitor signal and fits the channel strategy.'
         : research.approvedLearnings.length
           ? `Builds an evergreen topic from the channel strategy while applying approved learning: ${research.approvedLearnings[0].title}.`
           : 'Builds an evergreen topic from the channel strategy when live research signals are limited.',
-      format: index === 0 ? channelStrategy.default_format : ['explainer', 'tutorial', 'list'][index % 3],
+      format: 'story',
       length: channelStrategy.default_length,
       sourceUrls: research.signals.find(signal => signal.topic === topic)?.evidence?.map(source => source.url) || []
     }));
   }
 
   normalizeAutonomousPlan(plan, channelStrategy, targetCount, research = {}) {
-    const formats = new Set(['explainer', 'tutorial', 'list', 'review', 'story']);
     const lengths = new Set(['short', 'medium', 'long']);
     const allowedSourceUrls = new Set((research.sourceCatalog || []).map(source => source.url));
     const pillars = channelStrategy.contentPillars || [];
@@ -401,9 +405,7 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
         pillar: pillars.find(pillar => String(pillar).toLowerCase() === String(item.pillar || '').trim().toLowerCase()) || '',
         angle: String(item.angle || '').trim().slice(0, 500),
         rationale: String(item.rationale || '').trim().slice(0, 1000),
-        format: formats.has(String(item.format || '').toLowerCase())
-          ? String(item.format).toLowerCase()
-          : channelStrategy.default_format,
+        format: 'story',
         length: lengths.has(String(item.length || '').toLowerCase())
           ? String(item.length).toLowerCase()
           : channelStrategy.default_length,
@@ -417,6 +419,7 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
         seen.add(key);
         return true;
       })
+      .filter(item => this.isMysteryRelatedTopic(item.topic))
       .slice(0, targetCount);
   }
 
@@ -430,19 +433,20 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
       .slice(0, 10)
       .map(topic => topic.topic)
       .join(', ');
-    const prompt = `You are selecting a YouTube content strategy.
+    const prompt = `You are selecting an investigative-story content strategy for Noir Trace.
+Only choose unsolved mysteries, true-crime cases, missing-person cases, disappearances, true scary stories, unexplained events, internet mysteries, or documented historical mysteries. Reject tutorials, explainers, lists, reviews, guides, celebrity/movie content, and unrelated entertainment.
 Return only valid JSON with this exact shape:
 {
   "topic": "specific video topic",
   "angle": "distinct content angle",
   "targetAudience": "specific audience",
-  "contentType": "Tutorial|Explainer|List|Review|Story|News",
+  "contentType": "Story",
   "keywords": ["keyword"]
 }
 
 Requested topic: ${requestedTopic || 'none'}
 Trending topics available: ${trendingTopics || 'Technology Trends'}
-Channel target audience: ${process.env.TARGET_AUDIENCE || 'General audience interested in educational content'}
+Channel target audience: ${process.env.TARGET_AUDIENCE || 'General U.S. audience, ages 25–54, interested in mysteries and investigative storytelling'}
 Avoid fabricated claims and unsupported numbers.`;
 
     try {
@@ -455,6 +459,9 @@ Avoid fabricated claims and unsupported numbers.`;
 
       if (!topic) {
         throw new Error('AI strategy response missing topic');
+      }
+      if (!this.isMysteryRelatedTopic(topic)) {
+        throw new Error(`AI selected a topic outside Noir Trace's mystery category: ${topic}`);
       }
 
       const contentType = this.normalizeContentType(parsed.contentType, topic);
@@ -498,12 +505,8 @@ Avoid fabricated claims and unsupported numbers.`;
     }
   }
 
-  normalizeContentType(contentType, topic) {
-    const allowed = new Set(['Tutorial', 'Explainer', 'List', 'Review', 'Story', 'News']);
-    const normalized = String(contentType || '').trim();
-    const titleCased = normalized.charAt(0).toUpperCase() + normalized.slice(1).toLowerCase();
-
-    return allowed.has(titleCased) ? titleCased : this.selectContentType(topic);
+  normalizeContentType(_contentType, _topic) {
+    return 'Story';
   }
   selectOptimalTopic() {
     // Use scoring algorithm to select best topic
@@ -519,7 +522,7 @@ Avoid fabricated claims and unsupported numbers.`;
 
     // Single keywords scraped from trending titles ("crown", "official") make
     // meaningless video topics — only use a trend that reads like a real subject.
-    const readable = scoredTopics.find(t => t.topic.trim().includes(' ') && t.topic.trim().length >= 8);
+    const readable = scoredTopics.find(t => t.topic.trim().includes(' ') && t.topic.trim().length >= 8 && this.isMysteryRelatedTopic(t.topic));
     if (readable) {
       return readable;
     }
@@ -532,35 +535,37 @@ Avoid fabricated claims and unsupported numbers.`;
 
   getEvergreenFallbackTopics() {
     return [
-      'Time Management Strategies That Actually Work',
-      'Beginner Mistakes to Avoid When Learning a New Skill',
-      'How to Start a Side Project With Zero Budget',
-      'Simple Habits That Improve Focus and Productivity',
-      'How to Learn Anything Faster Using Proven Study Techniques',
-      'Practical Ways to Save Money Every Month',
-      'How Artificial Intelligence Is Changing Everyday Life',
-      'The Science of Building Habits That Stick',
-      'How to Give a Presentation People Actually Remember',
-      'Getting Started With Investing: A Beginner Roadmap',
-      'Digital Minimalism: Reclaiming Your Attention',
-      'How to Negotiate Anything: Tactics That Work',
-      'The Psychology of Procrastination and How to Beat It',
-      'Remote Work Productivity: Setting Up for Success',
-      'How to Read More Books Without Finding Extra Time'
+      'The Disappearance of Amelia Earhart: The Evidence and the Unanswered Questions',
+      'The Mary Celeste: What the Historical Record Actually Shows',
+      'The D.B. Cooper Hijacking: A Timeline of the Known Evidence',
+      'The Sodder Children Disappearance: Conflicting Accounts and Open Questions',
+      'The Flannan Isles Lighthouse Keepers: The Disappearance Revisited',
+      'The Yuba County Five: The Timeline and the Unresolved Questions',
+      'The Hinterkaifeck Murders: The Evidence and the Unknown Intruder',
+      'The Springfield Three: A Disappearance With No Clear Answers',
+      'The Somerton Man: The Identity Mystery and the Evidence',
+      'The Disappearance of Maura Murray: A Timeline of Verified Facts',
+      'The Dyatlov Pass Incident: Evidence, Theories, and What Remains Unclear',
+      'The Lost Colony of Roanoke: The Historical Evidence and Competing Theories',
+      'The Disappearance of Flight MH370: The Search and the Remaining Questions',
+      'The Isdal Woman: The Unidentified Person and the Unanswered Questions',
+      'The Beaumont Children Disappearance: The Timeline and the Evidence'
     ];
+  }
+
+  isMysteryRelatedTopic(topic) {
+    return /mystery|mysterious|unsolved|unexplained|disappear|missing|cold case|horror|scary|creepy|encounter|haunt|ghost|strange|unidentified|murder|case|hijack|lost colony|incident|vanish|case file|true crime|paranormal|cryptic|unknown|amelia|earhart|mary celeste|d\.?b\.? cooper|sodder|flannan|yuba|hinterkaifeck|springfield three|somerton|maura murray|dyatlov|roanoke|mh370|isdal|beaumont|black dahlia|zodiac|jack the ripper|jonbenet|westall|mothman|enfield|bermuda|oak island|asha degree|keddie|setagaya|boy in the box/i.test(String(topic || ''));
   }
 
   async generateAngle(topic) {
     // Generate unique angle for the topic
     const angles = [
-      `The Ultimate Guide to ${topic}`,
-      `${topic}: What Nobody Is Telling You`,
-      `How ${topic} Will Change Everything in ${new Date().getFullYear()}`,
-      `The Hidden Truth About ${topic}`,
-      `${topic} Explained in 5 Minutes`,
-      `Why ${topic} Is More Important Than You Think`,
-      `${topic}: Expert Secrets Revealed`,
-      `The Complete ${topic} Tutorial for Beginners`
+      `The timeline, evidence, and unanswered questions behind ${topic}`,
+      `${topic}: separating documented facts from speculation`,
+      `The overlooked details in the ${topic} case`,
+      `${topic}: what the available evidence can—and cannot—tell us`,
+      `Reconstructing the events surrounding ${topic}`,
+      `${topic}: conflicting accounts and the questions that remain`
     ];
 
     return angles[Math.floor(Math.random() * angles.length)];
@@ -599,25 +604,8 @@ Avoid fabricated claims and unsupported numbers.`;
     return 'entertainment';
   }
 
-  selectContentType(topic) {
-    const types = [
-      { type: 'Tutorial', suitableFor: ['how to', 'guide', 'learn'] },
-      { type: 'List', suitableFor: ['best', 'top', 'worst'] },
-      { type: 'Review', suitableFor: ['review', 'vs', 'comparison'] },
-      { type: 'Explainer', suitableFor: ['what is', 'why', 'explained'] },
-      { type: 'News', suitableFor: ['breaking', 'latest', 'new'] },
-      { type: 'Story', suitableFor: ['story', 'journey', 'experience'] }
-    ];
-
-    const topicLower = topic.toLowerCase();
-    
-    for (const contentType of types) {
-      if (contentType.suitableFor.some(keyword => topicLower.includes(keyword))) {
-        return contentType.type;
-      }
-    }
-
-    return 'Explainer';
+  selectContentType(_topic) {
+    return 'Story';
   }
 
   predictViews(topic) {

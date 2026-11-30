@@ -99,7 +99,10 @@ class ThumbnailDesignerAgent {
       }
     };
 
-    const baseConcept = concepts[script.metadata?.strategy?.contentType?.toLowerCase()] || concepts.explainer;
+    const baseConcept = {
+      ...concepts.story,
+      elements: ['cinematic shadow', 'archival texture', 'blue atmospheric lighting', 'single gold focal accent']
+    };
     
     return {
       title: this.formatThumbnailTitle(script.title),
@@ -108,9 +111,11 @@ class ThumbnailDesignerAgent {
       secondaryText: this.generateSecondaryText(script),
       elements: baseConcept.elements,
       colors: {
-        primary: baseConcept.colors[0],
-        secondary: baseConcept.colors[1],
-        accent: baseConcept.colors[2]
+        primary: '#0B0D12',
+        secondary: '#1C2430',
+        accent: '#D4AF37',
+        highlight: '#4682B4',
+        text: '#FFFFFF'
       },
       emotion: baseConcept.emotion,
       composition: this.selectComposition(),
@@ -129,7 +134,7 @@ class ThumbnailDesignerAgent {
 
   extractPrimaryText(title) {
     // Extract most impactful words
-    const impactWords = ['ultimate', 'complete', 'secret', 'truth', 'how', 'why', 'best', 'top', 'guide', 'master'];
+    const impactWords = ['vanished', 'missing', 'unknown', 'unseen', 'last', 'final', 'secret', 'truth', 'mystery', 'evidence'];
     const titleWords = title.toLowerCase().split(' ');
     
     const foundImpactWords = titleWords.filter(word => impactWords.includes(word));
@@ -161,7 +166,7 @@ class ThumbnailDesignerAgent {
       }
     }
     
-    return 'MUST WATCH';
+    return 'THE CASE FILE';
   }
 
   selectComposition() {
@@ -196,9 +201,9 @@ class ThumbnailDesignerAgent {
     Emotional tone: ${concept.emotion}
     Composition: ${concept.composition}
     
-    The thumbnail should be eye-catching, professional, and optimized for high click-through rate.
+    Create a cinematic investigative-mystery background only. Do not render any words, letters, numbers, logos, watermarks, or fake evidence; typography is added separately by the application.
     Resolution: 1280x720px
-    Format: High contrast, bold text, clear imagery`;
+    Format: 16:9, dark Obsidian/Slate palette, restrained Gold focal accent and Blue atmospheric lighting`;
     
     return prompt;
   }
@@ -211,16 +216,35 @@ class ThumbnailDesignerAgent {
     const marker = suffix ? `_${suffix}` : '';
     const outputPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail${marker}_${Date.now()}.png`);
     
-    // Create gradient background
+    // Build a branded cinematic background without inventing documentary evidence.
     const svg = `
-      <svg width="${width}" height="${height}">
+      <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" style="stop-color:${this.hexToRgb(concept.colors.primary)};stop-opacity:1" />
-            <stop offset="100%" style="stop-color:${this.hexToRgb(concept.colors.secondary)};stop-opacity:1" />
+          <linearGradient id="base" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#0B0D12" />
+            <stop offset="100%" stop-color="#1C2430" />
+          </linearGradient>
+          <radialGradient id="blueGlow" cx="78%" cy="42%" r="58%">
+            <stop offset="0%" stop-color="#4682B4" stop-opacity="0.42" />
+            <stop offset="100%" stop-color="#4682B4" stop-opacity="0" />
+          </radialGradient>
+          <radialGradient id="goldGlow" cx="72%" cy="52%" r="25%">
+            <stop offset="0%" stop-color="#D4AF37" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="#D4AF37" stop-opacity="0" />
+          </radialGradient>
+          <linearGradient id="shade" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#0B0D12" stop-opacity="0.12" />
+            <stop offset="55%" stop-color="#0B0D12" stop-opacity="0.08" />
+            <stop offset="100%" stop-color="#0B0D12" stop-opacity="0.34" />
           </linearGradient>
         </defs>
-        <rect width="${width}" height="${height}" fill="url(#gradient)" />
+        <rect width="1280" height="720" fill="url(#base)" />
+        <rect width="1280" height="720" fill="url(#blueGlow)" />
+        <rect width="1280" height="720" fill="url(#goldGlow)" />
+        <rect width="1280" height="720" fill="url(#shade)" />
+        <path d="M0 610 C300 520 520 760 820 620 S1120 500 1280 570 L1280 720 L0 720 Z" fill="#0B0D12" opacity="0.22" />
+        <rect x="56" y="56" width="1168" height="608" rx="8" fill="none" stroke="#4682B4" stroke-opacity="0.18" stroke-width="2" />
+        <rect x="56" y="56" width="8" height="608" fill="#D4AF37" opacity="0.9" />
       </svg>
     `;
     
@@ -235,20 +259,16 @@ class ThumbnailDesignerAgent {
   hexToRgb(color) {
     // Color name to hex mapping
     const colors = {
-      'blue': '#0066CC',
-      'red': '#CC0000',
-      'green': '#00CC66',
-      'yellow': '#FFCC00',
-      'purple': '#6600CC',
-      'orange': '#FF6600',
-      'white': '#FFFFFF',
-      'black': '#000000',
-      'gray': '#808080',
-      'dark blue': '#003366',
-      'gold': '#FFD700'
+      'blue': '#4682B4', '#4682b4': '#4682B4',
+      'red': '#CC0000', 'green': '#00CC66', 'yellow': '#FFCC00',
+      'purple': '#6600CC', 'orange': '#FF6600',
+      'white': '#FFFFFF', '#ffffff': '#FFFFFF',
+      'black': '#0B0D12', '#0b0d12': '#0B0D12',
+      'gray': '#A7ADB7', 'grey': '#A7ADB7',
+      'dark blue': '#1C2430', '#1c2430': '#1C2430',
+      'gold': '#D4AF37', '#d4af37': '#D4AF37'
     };
-    
-    return colors[color] || '#000000';
+    return colors[String(color || '').toLowerCase()] || '#0B0D12';
   }
 
   async addTextOverlay(imagePath, concept, suffix = '') {
@@ -260,17 +280,17 @@ class ThumbnailDesignerAgent {
       <svg width="1280" height="720">
         <style>
           .primary { 
-            fill: ${concept.colors.accent === 'white' ? 'white' : 'black'}; 
+            fill: ${concept.colors.text || '#FFFFFF'}; 
             font-size: 120px; 
             font-weight: bold; 
-            font-family: Arial, sans-serif;
+            font-family: 'Bebas Neue', 'Oswald', Arial, sans-serif;
             text-anchor: middle;
           }
           .secondary { 
             fill: ${concept.colors.accent}; 
             font-size: 60px; 
             font-weight: bold; 
-            font-family: Arial, sans-serif;
+            font-family: 'Bebas Neue', 'Oswald', Arial, sans-serif;
             text-anchor: middle;
           }
           .shadow {

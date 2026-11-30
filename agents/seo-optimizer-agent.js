@@ -48,8 +48,19 @@ class SEOOptimizerAgent {
         tags = await this.generateTags(script, strategy);
       }
       
-      // Generate hashtags
-      const hashtags = await this.generateHashtags(strategy);
+      // Never allow a generated SEO title to turn the video into a tutorial or guide.
+      if (/\bhow to\b|tutorial|\bguide\b|step[- ]by[- ]step|top\s+\d+|\breview\b|for beginners|what is/i.test(title || '')) {
+        title = await this.optimizeTitle(script.title, strategy);
+      }
+
+      // Always use Noir Trace's evidence-led story description, even when AI SEO is available.
+      description = await this.generateDescription(script, strategy);
+
+      // Always rebuild tags from the channel's mystery-investigation keyword set.
+      tags = await this.generateTags(script, { ...strategy, contentType: 'Story' });
+
+      // Generate hashtags for the structured SEO record as well.
+      const hashtags = await this.generateHashtags({ ...strategy, contentType: 'Story' });
       
       // Create chapters/timestamps
       const chapters = await this.generateChapters(script);
@@ -68,10 +79,11 @@ class SEOOptimizerAgent {
         chapters,
         endScreen,
         seoScore,
+        categoryId: this.selectCategory(strategy),
         metadata: {
-          primaryKeyword: strategy.keywords[0],
-          secondaryKeywords: strategy.keywords.slice(1, 5),
-          targetLength: this.calculateOptimalLength(strategy.contentType),
+          primaryKeyword: strategy.keywords?.[0] || strategy.topic,
+          secondaryKeywords: (strategy.keywords || []).slice(1, 5),
+          targetLength: strategy.requestedLength || ({ short: '2-4 minutes', medium: '8-12 minutes', long: '15-20 minutes' }[strategy.requestedLengthKey] || this.calculateOptimalLength(strategy.contentType)),
           language: 'en',
           category: this.selectCategory(strategy)
         },
@@ -95,7 +107,8 @@ class SEOOptimizerAgent {
       return null;
     }
 
-    const prompt = `You are optimizing YouTube metadata.
+    const prompt = `You are optimizing YouTube metadata for Noir Trace, an investigative mystery-story channel.
+Create metadata for a complete evidence-led story only. Never frame the video as a tutorial, explainer, list, review, guide, lesson, or how-to.
 Return only valid JSON with this exact shape:
 {
   "title": "SEO title under 100 characters",
@@ -170,41 +183,10 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
     return uniqueTags;
   }
   async optimizeTitle(originalTitle, strategy) {
-    // YouTube title limit: 100 characters, optimal: 60-70
-    let optimizedTitle = originalTitle;
-    
-    // Add power words if not present
-    const powerWords = ['Ultimate', 'Complete', 'Essential', 'Proven', 'Secret', 'Amazing', 'Powerful'];
-    const hasPowerWord = powerWords.some(word => 
-      originalTitle.toLowerCase().includes(word.toLowerCase())
-    );
-    
-    if (!hasPowerWord && originalTitle.length < 60) {
-      const randomPowerWord = powerWords[Math.floor(Math.random() * powerWords.length)];
-      optimizedTitle = `${randomPowerWord} ${originalTitle}`;
-    }
-    
-    // Add year if relevant and not present
-    const currentYear = new Date().getFullYear();
-    if (!optimizedTitle.includes(currentYear.toString()) && optimizedTitle.length < 70) {
-      optimizedTitle = `${optimizedTitle} (${currentYear})`;
-    }
-    
-    // Ensure primary keyword is in title
-    const primaryKeyword = strategy.keywords[0];
-    if (primaryKeyword && !optimizedTitle.toLowerCase().includes(primaryKeyword.toLowerCase())) {
-      optimizedTitle = `${optimizedTitle} - ${primaryKeyword}`;
-    }
-    
-    // Truncate if too long
-    if (optimizedTitle.length > 100) {
-      optimizedTitle = optimizedTitle.substring(0, 97) + '...';
-    }
-    
-    // Capitalize properly
-    optimizedTitle = this.titleCase(optimizedTitle);
-    
-    return optimizedTitle;
+    // Keep the real case/topic in the title; avoid random hype words and artificial year suffixes.
+    let optimizedTitle = String(originalTitle || strategy.topic || '').trim();
+    if (optimizedTitle.length > 100) optimizedTitle = `${optimizedTitle.slice(0, 97).trimEnd()}...`;
+    return this.titleCase(optimizedTitle);
   }
 
   titleCase(str) {
@@ -219,92 +201,42 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
   }
 
   async generateDescription(script, strategy) {
-    // YouTube description limit: 5000 characters, first 125 shown in search
-    
-    let description = '';
-    
-    // First 125 characters - most important for SEO
-    const hook = `${script.title} - In this video, you'll discover ${strategy.angle.toLowerCase()}.`;
-    description += hook + '\n\n';
-    
-    // Video overview
-    description += '📺 WHAT YOU\'LL LEARN:\n';
-    if (script.mainContent && script.mainContent.sections) {
-      script.mainContent.sections.slice(0, 5).forEach(section => {
-        if (section.title) {
-          description += `• ${section.title}\n`;
-        }
-      });
-    }
-    description += '\n';
-    
-    // Timestamps/Chapters
-    description += '⏱️ TIMESTAMPS:\n';
-    description += '00:00 Introduction\n';
-    let timestamp = 20;
-    if (script.mainContent && script.mainContent.sections) {
-      script.mainContent.sections.forEach(section => {
-        const minutes = Math.floor(timestamp / 60);
-        const seconds = timestamp % 60;
-        description += `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')} ${section.title || 'Section'}\n`;
-        timestamp += section.duration || 60;
-      });
-    }
-    description += '\n';
-    
-    // Keywords paragraph (SEO optimized)
-    description += '📝 ABOUT THIS VIDEO:\n';
-    description += `This comprehensive guide on ${strategy.topic} covers everything you need to know. `;
-    description += `Whether you're a beginner or advanced, you'll find valuable insights about ${strategy.keywords.slice(0, 3).join(', ')}. `;
-    description += `Perfect for ${strategy.targetAudience}.\n\n`;
-    
-    // Links section
-    description += '🔗 USEFUL LINKS:\n';
-    description += `• Subscribe: [Your Channel URL]\n`;
-    description += `• Website: ${process.env.WEBSITE_URL || '[Your Website]'}\n`;
-    description += `• Social Media: ${process.env.SOCIAL_LINKS || '[Your Social Media]'}\n\n`;
-    
-    // Related videos
-    description += '📹 RELATED VIDEOS:\n';
-    description += '• [Related Video 1]\n';
-    description += '• [Related Video 2]\n';
-    description += '• [Related Video 3]\n\n';
-    
-    // Equipment/Tools (if applicable)
-    if (strategy.contentType === 'Tutorial') {
-      description += '🛠️ TOOLS & RESOURCES MENTIONED:\n';
-      description += '• [Tool/Resource 1]\n';
-      description += '• [Tool/Resource 2]\n\n';
-    }
-    
-    // Contact/Business
-    description += '📧 BUSINESS INQUIRIES:\n';
-    description += `${process.env.BUSINESS_EMAIL || '[Your Business Email]'}\n\n`;
-    
-    // Tags/Hashtags
-    description += '🏷️ TAGS:\n';
+    const sections = Array.isArray(script.mainContent?.sections) ? script.mainContent.sections : [];
+    const keywords = (Array.isArray(strategy.keywords) ? strategy.keywords : []).filter(Boolean).slice(0, 4);
+    const sources = (Array.isArray(strategy.researchSources) ? strategy.researchSources : [])
+      .filter(source => source && /^https?:\/\//i.test(String(source.url || '')))
+      .slice(0, 8);
     const hashtags = await this.generateHashtags(strategy);
-    description += hashtags.join(' ') + '\n\n';
-    
-    // Disclaimer if needed
-    description += '⚠️ DISCLAIMER:\n';
-    description += 'This video is for educational purposes only.\n\n';
-    
-    // Copyright
-    description += `© ${new Date().getFullYear()} All Rights Reserved\n`;
-    
-    // Music credits if applicable
-    description += '\n🎵 MUSIC:\n';
-    description += 'Background music from YouTube Audio Library\n';
-    
-    return description;
+    const lines = [
+      `${script.title}.`,
+      '',
+      `Noir Trace investigates ${strategy.topic} through the available evidence, documented timelines, and conflicting accounts. This story separates verified information from speculation and examines what remains unanswered.`,
+      '',
+      'IN THIS INVESTIGATION'
+    ];
+    for (const section of sections.slice(0, 8)) {
+      if (section.title) lines.push(`• ${section.title}`);
+    }
+    if (sources.length) {
+      lines.push('', 'SOURCES');
+      for (const source of sources) lines.push(`• ${source.title || source.publisher || 'Reference'}: ${source.url}`);
+    }
+    lines.push(
+      '',
+      'Noir Trace explores unsettling mysteries through evidence, timelines, and credible sources. Subscribe for more investigations.',
+      '',
+      'The case remains unresolved where the available evidence does not support a definitive conclusion.',
+      '',
+      hashtags.join(' ')
+    );
+    return lines.join('\n').slice(0, 5000);
   }
 
   async generateTags(script, strategy) {
     const tags = new Set();
     
     // Add primary keywords
-    strategy.keywords.forEach(keyword => tags.add(keyword));
+    (Array.isArray(strategy.keywords) ? strategy.keywords : []).forEach(keyword => tags.add(keyword));
     
     // Add topic variations
     const topic = strategy.topic.toLowerCase();
@@ -314,11 +246,7 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
     
     // Add content type tags
     const contentTypeTags = {
-      'Tutorial': ['how to', 'tutorial', 'guide', 'step by step', 'learn'],
-      'Explainer': ['explained', 'what is', 'understanding', 'explanation'],
-      'Review': ['review', 'comparison', 'vs', 'best', 'top'],
-      'List': ['top 10', 'best', 'list', 'countdown'],
-      'Story': ['story', 'journey', 'experience', 'case study']
+      'Story': ['investigative story', 'mystery investigation', 'unsolved case', 'documented mystery', 'true crime story']
     };
     
     const typeTags = contentTypeTags[strategy.contentType] || [];
@@ -370,6 +298,7 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
     const topic = strategy.topic.toLowerCase();
     
     const niches = {
+      'mystery': ['mystery', 'unsolved', 'unexplained', 'disappearance', 'missing', 'cold case', 'true crime', 'horror', 'haunted', 'dyatlov', 'cooper', 'roanoke', 'somerton', 'isdal', 'beaumont', 'sodder'],
       'technology': ['tech', 'software', 'hardware', 'gadget', 'computer', 'phone', 'app'],
       'gaming': ['game', 'gaming', 'gamer', 'play', 'stream'],
       'education': ['learn', 'study', 'course', 'tutorial', 'education', 'teach'],
@@ -390,6 +319,7 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
 
   getNicheTags(niche) {
     const nicheTags = {
+      'mystery': ['unsolved mysteries', 'true crime', 'missing persons', 'cold cases', 'disappearance', 'mystery investigation'],
       'technology': ['tech', 'technology', 'innovation', 'future tech', 'tech news'],
       'gaming': ['gaming', 'gameplay', 'walkthrough', 'lets play', 'game review'],
       'education': ['educational', 'learning', 'study tips', 'online learning', 'edtech'],
@@ -405,16 +335,11 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
 
   generateLongTailKeywords(strategy) {
     const longTailTemplates = [
-      `how to ${strategy.topic}`,
-      `${strategy.topic} for beginners`,
-      `${strategy.topic} tutorial`,
-      `best ${strategy.topic}`,
-      `${strategy.topic} tips and tricks`,
-      `${strategy.topic} step by step`,
-      `${strategy.topic} guide ${new Date().getFullYear()}`,
-      `${strategy.topic} explained simply`,
-      `everything about ${strategy.topic}`,
-      `${strategy.topic} mistakes to avoid`
+      `${strategy.topic} evidence and timeline`,
+      `${strategy.topic} unsolved questions`,
+      `${strategy.topic} documented facts`,
+      `${strategy.topic} conflicting accounts`,
+      `${strategy.topic} investigation`
     ];
     
     return longTailTemplates.slice(0, 5);
@@ -429,7 +354,7 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
       if (tag === strategy.keywords[0]) score += 10;
       
       // Other strategy keywords
-      if (strategy.keywords.includes(tag)) score += 5;
+      if ((strategy.keywords || []).includes(tag)) score += 5;
       
       // Contains topic
       if (tag.includes(strategy.topic.toLowerCase())) score += 3;
@@ -450,49 +375,19 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
   }
 
   async generateHashtags(strategy) {
-    const hashtags = [];
-    
-    // Primary hashtag
-    const primaryHashtag = `#${strategy.topic.replace(/\s+/g, '')}`;
-    hashtags.push(primaryHashtag);
-    
-    // Content type hashtag
-    hashtags.push(`#${strategy.contentType.toLowerCase()}`);
-    
-    // Trending hashtags
-    const trendingHashtags = [
-      '#youtube',
-      '#youtuber',
-      '#subscribe',
-      '#video',
-      '#viral',
-      '#trending',
-      '#new'
-    ];
-    
-    // Niche hashtags
     const niche = this.identifyNiche(strategy);
-    const nicheHashtags = {
-      'technology': ['#tech', '#technology', '#innovation'],
-      'gaming': ['#gaming', '#gamer', '#games'],
-      'education': ['#education', '#learning', '#study'],
-      'business': ['#business', '#entrepreneur', '#success'],
-      'lifestyle': ['#lifestyle', '#life', '#daily'],
-      'health': ['#health', '#fitness', '#wellness'],
-      'entertainment': ['#entertainment', '#fun', '#funny']
-    };
-    
-    const selectedNicheHashtags = nicheHashtags[niche] || [];
-    hashtags.push(...selectedNicheHashtags.slice(0, 2));
-    
-    // Add 2-3 trending hashtags
-    hashtags.push(...trendingHashtags.slice(0, 3));
-    
-    // Year hashtag
-    hashtags.push(`#${new Date().getFullYear()}`);
-    
-    // Limit to 15 hashtags (YouTube recommendation)
-    return hashtags.slice(0, 15);
+    const topicTag = String(strategy.topic || '').replace(/[^a-z0-9]/gi, '').slice(0, 40);
+    const hashtags = [
+      ...(topicTag ? [`#${topicTag}`] : []),
+      '#NoirTrace',
+      '#UnsolvedMysteries',
+      '#MysteryInvestigation'
+    ];
+    if (/crime|murder|hijack|cold case|homicide|serial/i.test(String(strategy.topic || ''))) hashtags.push('#TrueCrime', '#ColdCase');
+    if (/missing|disappear|vanish/i.test(String(strategy.topic || ''))) hashtags.push('#MissingPersons', '#Disappearance');
+    if (/historical|history|colony|lighthouse/i.test(String(strategy.topic || ''))) hashtags.push('#HistoricalMystery');
+    if (/unexplained|strange|paranormal|haunt|ghost|mystery/i.test(String(strategy.topic || ''))) hashtags.push('#Unexplained');
+    return [...new Set(hashtags)].slice(0, 8);
   }
 
   async generateChapters(script) {
@@ -606,18 +501,8 @@ Keep tags under YouTube's 500 character total guidance. Avoid fabricated statist
   }
 
   selectCategory(strategy) {
-    const categories = {
-      'technology': 28, // Science & Technology
-      'gaming': 20, // Gaming
-      'education': 27, // Education
-      'business': 27, // Education (closest match)
-      'lifestyle': 22, // People & Blogs
-      'health': 26, // Howto & Style
-      'entertainment': 24 // Entertainment
-    };
-    
-    const niche = this.identifyNiche(strategy);
-    return categories[niche] || 22; // Default to People & Blogs
+    // Documentary-style mystery and true-crime storytelling belongs in Entertainment.
+    return 24; // YouTube category: Entertainment
   }
 }
 

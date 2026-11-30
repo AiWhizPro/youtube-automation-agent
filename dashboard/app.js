@@ -1043,7 +1043,7 @@ async function openContent(productionId) {
     const description = data.description || item.seo?.description || '';
     const tags = data.tags || item.seo?.tags || [];
     const publishTime = item.schedule?.publish_time || data.publishTime || item.scheduled_publish_time;
-    const canReview = !['published'].includes(item.schedule?.status);
+    const canReview = item.review_status !== 'approved' && item.schedule?.status !== 'published';
     const experiment = data.packagingExperiment;
     const selectedTitleVariant = Number(data.selectedTitleVariant || 0);
     const selectedThumbnailVariant = Number(data.selectedThumbnailVariant || 0);
@@ -1070,10 +1070,10 @@ async function openContent(productionId) {
         ${renderSceneEditor(item, canReview)}
         ${renderShortsStudio(item)}
         ${renderDiscoverabilityPanel(item)}
-        ${renderProvenanceEditor(item.provenance, canReview)}
+        ${renderProvenanceEditor(item.provenance, canReview && !item.schedule)}
           <div class="form-grid two">
             <label><span>Publish time</span><input name="publishTime" type="datetime-local" value="${toLocalInput(publishTime)}"></label>
-            <label><span>Privacy</span><select name="privacyStatus"><option value="private" ${data.privacyStatus === 'private' ? 'selected' : ''}>Private</option><option value="unlisted" ${data.privacyStatus === 'unlisted' ? 'selected' : ''}>Unlisted</option><option value="public" ${data.privacyStatus === 'public' ? 'selected' : ''}>Public</option></select></label>
+            <label><span>Privacy</span><select name="privacyStatus"><option value="private" selected>Private</option></select></label>
           </div>
           <div class="settings-row">
             <label class="toggle"><input name="factChecked" type="checkbox" ${data.factChecked ? 'checked' : ''}><span></span> Facts and claims reviewed</label>
@@ -1083,6 +1083,7 @@ async function openContent(productionId) {
           ${canReview ? `<div class="form-actions"><button type="button" class="button primary" data-approve-content="${escapeHTML(item.id)}">Approve & schedule</button><button type="button" class="button secondary" data-save-content="${escapeHTML(item.id)}">Save draft</button><button type="button" class="button danger" data-reject-content="${escapeHTML(item.id)}">Reject</button><button type="button" class="button ghost" data-retry-content="${escapeHTML(item.id)}">Regenerate</button></div>` : `<a class="button secondary" href="${escapeHTML(item.schedule?.youtube_url || '#')}" target="_blank" rel="noopener">Open on YouTube</a>`}
       </form>`;
     $('#content-review-form').dataset.productionId = item.id;
+    $('#content-review-form').dataset.provenanceLocked = item.schedule ? 'true' : 'false';
     $('#content-dialog').showModal();
   } catch (error) {
     showToast(error.message, 'error');
@@ -1585,18 +1586,26 @@ document.addEventListener('click', async event => {
   const save = event.target.closest('[data-save-content]');
   if (save) {
     try {
-      await persistProvenance(save.dataset.saveContent);
+      if ($('#content-review-form')?.dataset.provenanceLocked !== 'true') {
+        await persistProvenance(save.dataset.saveContent);
+      }
       await mutate(`/api/content/${encodeURIComponent(save.dataset.saveContent)}`, 'PATCH', contentFormData(), 'Draft and evidence review saved.');
     } catch (_error) { /* toast already shown */ }
+    return;
   }
 
   const approve = event.target.closest('[data-approve-content]');
   if (approve) {
     try {
-      await persistProvenance(approve.dataset.approveContent);
+      // Provenance is immutable once a schedule entry exists; do not let a locked
+      // evidence endpoint prevent the operator from completing manual approval.
+      if ($('#content-review-form')?.dataset.provenanceLocked !== 'true') {
+        await persistProvenance(approve.dataset.approveContent);
+      }
       await mutate(`/api/content/${encodeURIComponent(approve.dataset.approveContent)}/approve`, 'POST', contentFormData(), 'Content approved and scheduled.');
       $('#content-dialog').close();
     } catch (_error) { /* toast already shown */ }
+    return;
   }
 
   const reschedule = event.target.closest('[data-reschedule-content]');
@@ -1612,7 +1621,7 @@ document.addEventListener('click', async event => {
 
   const publishNow = event.target.closest('[data-publish-now-content]');
   if (publishNow) {
-    if (!confirm('Publish this video to YouTube now using the selected privacy setting?')) return;
+    if (!confirm('Upload this video to YouTube now as Private?')) return;
     try {
       await mutate(`/api/content/${encodeURIComponent(publishNow.dataset.publishNowContent)}/publish-now`, 'POST', {}, 'Content published.');
       $('#content-dialog').close();

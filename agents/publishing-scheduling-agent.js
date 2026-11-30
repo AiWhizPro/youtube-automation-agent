@@ -45,7 +45,15 @@ class PublishingSchedulingAgent {
   async scheduleContent(productionData) {
     try {
       const finalVideo = productionData.assets?.finalVideo;
-      if (!finalVideo || finalVideo.simulated || path.extname(finalVideo.path || '').toLowerCase() !== '.mp4') {
+      if (
+		!finalVideo ||
+		finalVideo.simulated ||
+		path.extname(finalVideo.path || '').toLowerCase() !== '.mp4' ||
+		finalVideo.validation?.verified !== true ||
+		finalVideo.validation?.hasVideo !== true ||
+		!Number.isFinite(Number(finalVideo.duration)) ||
+		Number(finalVideo.duration) <= 0
+) { 
         this.logger.warn(`Not scheduling ${productionData.id}: no real video file was produced (placeholder/simulated output). Fix your AI provider keys and FFmpeg, then regenerate.`);
         return null;
       }
@@ -115,7 +123,13 @@ class PublishingSchedulingAgent {
       }
       if (this.db.getProductionBundle) {
         productionBundle = await this.db.getProductionBundle(contentId);
-        if (productionBundle && !['verified', 'not_required'].includes(productionBundle.provenance?.status || 'not_required')) {
+        if (!productionBundle || productionBundle.review_status !== 'approved') {
+          const error = new Error('Publishing is blocked until this video has been manually approved in the review dashboard');
+          error.status = 409;
+          error.code = 'APPROVAL_REQUIRED';
+          throw error;
+        }
+        if (!['verified', 'not_required'].includes(productionBundle.provenance?.status || 'not_required')) {
           const error = new Error('Publishing is blocked until every factual claim is supported or explicitly waived');
           error.status = 409;
           error.code = 'PROVENANCE_BLOCKED';
@@ -205,7 +219,8 @@ class PublishingSchedulingAgent {
     const safeMetadata = validation.value;
     
     // Prepare video metadata
-    const requestedPrivacy = metadata.privacyStatus || process.env.DEFAULT_PRIVACY_STATUS || 'private';
+    // Noir Trace uploads remain Private; public release requires a separate deliberate workflow.
+    const requestedPrivacy = 'private';
     const scheduledFor = new Date(scheduleEntry.publishTime);
     const futureSchedule = !options.publishNow && Number.isFinite(scheduledFor.getTime()) && scheduledFor.getTime() > Date.now() + 60000;
     const videoMetadata = {
