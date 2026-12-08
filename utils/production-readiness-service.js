@@ -1,6 +1,7 @@
 const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
+const { getStorageConfig } = require('./storage-config');
 const { AITextService } = require('./ai-text-service');
 const { AIVideoGenerator } = require('./ai-video-generator');
 const { checkFFmpeg, runFFmpeg } = require('./ffmpeg');
@@ -66,7 +67,9 @@ class ProductionReadinessService {
   async executeRun(options) {
     const startedAt = this.now().toISOString();
     const id = this.db.generateId ? this.db.generateId('readiness') : `readiness_${Date.now()}`;
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yaa-readiness-'));
+    const tempRoot = getStorageConfig().tempRoot;
+    await fs.mkdir(tempRoot, { recursive: true });
+    const tempDir = await fs.mkdtemp(path.join(tempRoot, 'yaa-readiness-'));
     const checks = [];
 
     try {

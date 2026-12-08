@@ -229,7 +229,7 @@ class ContentStrategyAgent {
   async generateContentStrategy(requestedTopic = null) {
     try {
       if (requestedTopic && !this.isMysteryRelatedTopic(requestedTopic)) {
-        throw new Error('Noir Trace accepts mystery, true-crime, disappearance, scary-story, and unexplained-event topics only.');
+        throw new Error('Noir Trace accepts approved fictional horror and non-person-focused mystery topics only. Real-person investigations and personal tragedies are prohibited.');
       }
       let topic, angle, targetAudience, contentType;
 
@@ -336,7 +336,7 @@ class ContentStrategyAgent {
   async generateAutonomousPlanWithAI(channelStrategy, research, targetCount) {
     if (!this.aiTextService.isAvailable()) return [];
     const prompt = `You are the investigative story strategist for Noir Trace.
-Create a focused plan of complete mystery, disappearance, true-scary-story, unexplained-event, or documented historical-investigation videos only.
+Create complete fictional horror stories, fictional mysteries, non-person-focused historical mysteries, unexplained phenomena, cryptic-code mysteries, and digital mysteries only. Never investigate real people, real victims, missing persons, perpetrators, or personal tragedies. Clearly label fiction. Target USA viewers. Plan compelling opening hooks, progressive suspense, curiosity gaps, and satisfying story payoffs for both Shorts and long-form videos. Avoid misleading clickbait.
 Never create tutorials, explainers, lists, reviews, guides, lessons, celebrity stories, movie content, or unrelated entertainment.
 Return only a valid JSON array with exactly ${targetCount} items using this shape:
 [{"topic":"specific mystery or documented case","pillar":"one exact content pillar from the supplied strategy","angle":"evidence-led narrative angle","rationale":"why this advances the channel objective using supplied evidence","format":"story","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}]
@@ -430,11 +430,12 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
     }
 
     const trendingTopics = this.trendingTopics
+      .filter(item => this.isMysteryRelatedTopic(item.topic))
       .slice(0, 10)
       .map(topic => topic.topic)
       .join(', ');
     const prompt = `You are selecting an investigative-story content strategy for Noir Trace.
-Only choose unsolved mysteries, true-crime cases, missing-person cases, disappearances, true scary stories, unexplained events, internet mysteries, or documented historical mysteries. Reject tutorials, explainers, lists, reviews, guides, celebrity/movie content, and unrelated entertainment.
+Only choose fictional horror, fictional mysteries, unexplained phenomena, non-person-focused historical mysteries, cryptic codes, and internet mysteries. Exclude real-person cases, victims, perpetrators, missing persons, and personal tragedies. Clearly label fiction. Target USA viewers. Use strong opening hooks, progressive suspense, audience retention techniques, and satisfying story payoffs without misleading clickbait. Reject tutorials, explainers, lists, reviews, guides, celebrity/movie content, and unrelated entertainment.
 Return only valid JSON with this exact shape:
 {
   "topic": "specific video topic",
@@ -445,7 +446,7 @@ Return only valid JSON with this exact shape:
 }
 
 Requested topic: ${requestedTopic || 'none'}
-Trending topics available: ${trendingTopics || 'Technology Trends'}
+Trending topics available: ${trendingTopics || 'Fictional horror, fictional mysteries, unexplained phenomena, cryptic codes, digital mysteries, and non-person-focused historical mysteries'}
 Channel target audience: ${process.env.TARGET_AUDIENCE || 'General U.S. audience, ages 25–54, interested in mysteries and investigative storytelling'}
 Avoid fabricated claims and unsupported numbers.`;
 
@@ -533,29 +534,9 @@ Avoid fabricated claims and unsupported numbers.`;
     return { topic: pick, score: 1 };
   }
 
-  getEvergreenFallbackTopics() {
-    return [
-      'The Disappearance of Amelia Earhart: The Evidence and the Unanswered Questions',
-      'The Mary Celeste: What the Historical Record Actually Shows',
-      'The D.B. Cooper Hijacking: A Timeline of the Known Evidence',
-      'The Sodder Children Disappearance: Conflicting Accounts and Open Questions',
-      'The Flannan Isles Lighthouse Keepers: The Disappearance Revisited',
-      'The Yuba County Five: The Timeline and the Unresolved Questions',
-      'The Hinterkaifeck Murders: The Evidence and the Unknown Intruder',
-      'The Springfield Three: A Disappearance With No Clear Answers',
-      'The Somerton Man: The Identity Mystery and the Evidence',
-      'The Disappearance of Maura Murray: A Timeline of Verified Facts',
-      'The Dyatlov Pass Incident: Evidence, Theories, and What Remains Unclear',
-      'The Lost Colony of Roanoke: The Historical Evidence and Competing Theories',
-      'The Disappearance of Flight MH370: The Search and the Remaining Questions',
-      'The Isdal Woman: The Unidentified Person and the Unanswered Questions',
-      'The Beaumont Children Disappearance: The Timeline and the Evidence'
-    ];
-  }
+  getEvergreenFallbackTopics() { return ["The Voynich Manuscript: An Unsolved Historical Mystery","The Mystery of the Antikythera Mechanism","The Unexplained Wow Signal","The Mystery of the Baltic Sea Anomaly","The Mystery of the Longyou Caves","The Unexplained Hessdalen Lights","The Mystery of the Nazca Lines","The Mystery of the Phaistos Disc","The Mystery of the Roman Dodecahedrons","The Mystery of the Rongorongo Script","The Mystery of the Baghdad Battery","The Mystery of the Yonaguni Monument","Fictional Horror Story: The Midnight Transmission","Fictional Horror Story: The Empty Railway Station","Fictional Horror Story: The Signal Beneath the Ocean","Fictional Horror Story: The Door That Never Opens","Fictional Mystery: The Forgotten Radio Station","Fictional Mystery: The Clock That Stopped at Midnight"]; }
 
-  isMysteryRelatedTopic(topic) {
-    return /mystery|mysterious|unsolved|unexplained|disappear|missing|cold case|horror|scary|creepy|encounter|haunt|ghost|strange|unidentified|murder|case|hijack|lost colony|incident|vanish|case file|true crime|paranormal|cryptic|unknown|amelia|earhart|mary celeste|d\.?b\.? cooper|sodder|flannan|yuba|hinterkaifeck|springfield three|somerton|maura murray|dyatlov|roanoke|mh370|isdal|beaumont|black dahlia|zodiac|jack the ripper|jonbenet|westall|mothman|enfield|bermuda|oak island|asha degree|keddie|setagaya|boy in the box/i.test(String(topic || ''));
-  }
+  isMysteryRelatedTopic(topic) { if (typeof topic !== "string") return false; const normalize = value => value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " "); return this.getEvergreenFallbackTopics().some(allowed => normalize(allowed) === normalize(topic)); }
 
   async generateAngle(topic) {
     // Generate unique angle for the topic

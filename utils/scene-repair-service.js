@@ -1,3 +1,4 @@
+const { getStorageConfig } = require('./storage-config');
 const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
@@ -127,7 +128,7 @@ class SceneRepairService {
     this.videoGenerator = videoGenerator;
     this.mediaGeneration = videoGenerator?.mediaGeneration;
     this.logger = options.logger || { info() {}, warn() {}, error() {} };
-    this.dataRoot = options.dataRoot || path.join(__dirname, '..', 'data');
+    this.dataRoot = options.dataRoot || getStorageConfig().dataRoot;
     this.getMediaDuration = options.getMediaDuration || getMediaDuration;
   }
 

@@ -1,3 +1,5 @@
+const { getStorageConfig } = require('./storage-config');
+const fs = require('fs');
 const winston = require('winston');
 const path = require('path');
 const chalk = require('chalk');
@@ -9,7 +11,8 @@ class Logger {
   }
 
   createWinstonLogger() {
-    const logDir = path.join(__dirname, '..', 'logs');
+    const logDir = getStorageConfig().logRoot;
+    fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
     
     return winston.createLogger({
       level: process.env.LOG_LEVEL || 'info',

@@ -2,6 +2,7 @@ require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
+const { getStorageConfig } = require('./utils/storage-config');
 const fs = require('fs').promises;
 const { Logger } = require('./utils/logger');
 const { Database } = require('./database/db');
@@ -690,7 +691,7 @@ class YouTubeAutomationAgent {
         const filePath = req.params.kind === 'video' ? clip.outputPath : req.params.kind === 'captions' ? clip.captionsPath : null;
         if (!filePath) return res.status(404).json({ error: 'Short asset not found' });
         const resolved = path.resolve(filePath);
-        const shortsRoot = path.resolve(__dirname, 'data', 'shorts');
+        const shortsRoot = path.resolve(getStorageConfig().dataRoot, 'shorts');
         if (!resolved.startsWith(`${shortsRoot}${path.sep}`)) return res.status(403).json({ error: 'Short asset path is not allowed' });
         await fs.access(resolved);
         return res.sendFile(resolved);
@@ -762,7 +763,7 @@ class YouTubeAutomationAgent {
         const scene = await this.db.getProductionScene(req.params.productionId, req.params.sceneId);
         if (!scene?.assetPath) return res.status(404).json({ error: 'Scene asset not found' });
         const resolved = path.resolve(scene.assetPath);
-        const dataRoot = path.resolve(__dirname, 'data');
+        const dataRoot = path.resolve(getStorageConfig().dataRoot);
         if (!resolved.startsWith(`${dataRoot}${path.sep}`)) return res.status(403).json({ error: 'Scene asset path is not allowed' });
         await fs.access(resolved);
         return res.sendFile(resolved);
@@ -844,8 +845,8 @@ class YouTubeAutomationAgent {
         const filePath = allowed[req.params.kind] || experimentPath;
         if (!filePath) return res.status(404).json({ error: 'Asset not found' });
         const resolved = path.resolve(filePath);
-        const dataRoot = path.resolve(__dirname, 'data');
-        const experimentRoot = path.resolve(__dirname, 'uploads', 'thumbnails');
+        const dataRoot = path.resolve(getStorageConfig().dataRoot);
+        const experimentRoot = path.resolve(getStorageConfig().uploadRoot, 'thumbnails');
         const allowedPath = [dataRoot, experimentRoot]
           .some(root => resolved.startsWith(`${root}${path.sep}`));
         if (!allowedPath) return res.status(403).json({ error: 'Asset path is not allowed' });

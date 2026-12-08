@@ -1,3 +1,4 @@
+const { getStorageConfig } = require('./storage-config');
 const fs = require('fs').promises;
 const path = require('path');
 const { google } = require('googleapis');
@@ -16,8 +17,8 @@ async function writePrivateFile(filePath, contents) {
 class CredentialManager {
   constructor() {
     this.logger = new Logger('CredentialManager');
-    this.credentialsPath = path.join(__dirname, '..', 'config', 'credentials.json');
-    this.tokensPath = path.join(__dirname, '..', 'config', 'tokens.json');
+    this.credentialsPath = path.join(getStorageConfig().configRoot, 'credentials.json');
+    this.tokensPath = path.join(getStorageConfig().configRoot, 'tokens.json');
     this.credentials = {};
     this.tokens = {};
   }
@@ -52,18 +53,18 @@ class CredentialManager {
   }
 
   async saveCredentials() {
-    await fs.mkdir(path.dirname(this.credentialsPath), { recursive: true });
+    await fs.mkdir(path.dirname(this.credentialsPath), { recursive: true, mode: 0o700 });
     await writePrivateFile(this.credentialsPath, JSON.stringify(this.credentials, null, 2));
   }
 
   async saveTokens() {
-    await fs.mkdir(path.dirname(this.tokensPath), { recursive: true });
+    await fs.mkdir(path.dirname(this.tokensPath), { recursive: true, mode: 0o700 });
     await writePrivateFile(this.tokensPath, JSON.stringify(this.tokens, null, 2));
   }
 
   // YouTube API Authentication
   async setupYouTubeCredentials() {
-    console.log(chalk.cyan('\n🎬 YouTube API Setup'));
+    console.log(chalk.cyan('\nðŸŽ¬ YouTube API Setup'));
     console.log(chalk.gray('You need to create a YouTube Data API project in Google Cloud Console'));
     console.log(chalk.gray('Visit: https://console.cloud.google.com/'));
     
@@ -99,7 +100,7 @@ class CredentialManager {
     // Authenticate and get tokens
     await this.authenticateYouTube();
     
-    console.log(chalk.green('✅ YouTube credentials configured successfully!'));
+    console.log(chalk.green('âœ… YouTube credentials configured successfully!'));
   }
 
   async authenticateYouTube() {
@@ -120,9 +121,10 @@ class CredentialManager {
     const authUrl = oauth2Client.generateAuthUrl({
       access_type: 'offline',
       scope: scopes,
+      prompt: 'consent',
     });
 
-    console.log(chalk.cyan('\n🔗 Please visit this URL to authorize the application:'));
+    console.log(chalk.cyan('\nðŸ”— Please visit this URL to authorize the application:'));
     console.log(chalk.blue(authUrl));
 
     const { code } = await inquirer.prompt([
@@ -140,7 +142,7 @@ class CredentialManager {
     this.tokens.youtube = tokens;
     await this.saveTokens();
 
-    console.log(chalk.green('✅ YouTube authentication completed!'));
+    console.log(chalk.green('âœ… YouTube authentication completed!'));
   }
 
   getYouTubeAuth() {
@@ -155,6 +157,10 @@ class CredentialManager {
     );
 
     oauth2Client.setCredentials(this.tokens.youtube);
+    oauth2Client.on('tokens', (tokens) => {
+      this.tokens.youtube = { ...this.tokens.youtube, ...tokens };
+      this.saveTokens().catch(error => this.logger.error('Failed to persist refreshed YouTube tokens:', error.message));
+    });
     return oauth2Client;
   }
 
@@ -170,7 +176,7 @@ class CredentialManager {
 
   // OpenAI API Setup
   async setupOpenAICredentials() {
-    console.log(chalk.cyan('\n🤖 OpenAI API Setup'));
+    console.log(chalk.cyan('\nðŸ¤– OpenAI API Setup'));
     console.log(chalk.gray('Get your API key from: https://platform.openai.com/api-keys'));
     
     const answers = await inquirer.prompt([
@@ -195,12 +201,12 @@ class CredentialManager {
     };
 
     await this.saveCredentials();
-    console.log(chalk.green('✅ OpenAI credentials configured successfully!'));
+    console.log(chalk.green('âœ… OpenAI credentials configured successfully!'));
   }
 
   // Google Gemini API Setup
   async setupGeminiCredentials() {
-    console.log(chalk.cyan('\n💎 Google Gemini API Setup'));
+    console.log(chalk.cyan('\nðŸ’Ž Google Gemini API Setup'));
     console.log(chalk.gray('Get your API key from: https://aistudio.google.com/apikey'));
 
     const answers = await inquirer.prompt([
@@ -225,7 +231,7 @@ class CredentialManager {
     };
 
     await this.saveCredentials();
-    console.log(chalk.green('✅ Gemini credentials configured successfully!'));
+    console.log(chalk.green('âœ… Gemini credentials configured successfully!'));
   }
 
   // OpenRouter Setup
@@ -417,7 +423,7 @@ class CredentialManager {
 
   // Azure Speech Services (TTS)
   async setupAzureSpeechCredentials() {
-    console.log(chalk.cyan('\n🎙️  Azure Speech Services Setup'));
+    console.log(chalk.cyan('\nðŸŽ™ï¸  Azure Speech Services Setup'));
     console.log(chalk.gray('Create a Speech service in Azure Portal'));
     
     const answers = await inquirer.prompt([
@@ -455,12 +461,12 @@ class CredentialManager {
     };
 
     await this.saveCredentials();
-    console.log(chalk.green('✅ Azure Speech credentials configured successfully!'));
+    console.log(chalk.green('âœ… Azure Speech credentials configured successfully!'));
   }
 
   // Channel Configuration
   async setupChannelConfig() {
-    console.log(chalk.cyan('\n📺 Channel Configuration'));
+    console.log(chalk.cyan('\nðŸ“º Channel Configuration'));
     
     const answers = await inquirer.prompt([
       {
@@ -509,12 +515,12 @@ class CredentialManager {
     this.setEnvIfPresent('BUSINESS_EMAIL', answers.businessEmail);
 
     await this.saveCredentials();
-    console.log(chalk.green('✅ Channel configuration saved successfully!'));
+    console.log(chalk.green('âœ… Channel configuration saved successfully!'));
   }
 
   // Content Configuration
   async setupContentConfig() {
-    console.log(chalk.cyan('\n📝 Content Configuration'));
+    console.log(chalk.cyan('\nðŸ“ Content Configuration'));
     
     const answers = await inquirer.prompt([
       {
@@ -570,7 +576,7 @@ class CredentialManager {
     this.setEnvIfPresent('TARGET_AUDIENCE', answers.targetAudience);
 
     await this.saveCredentials();
-    console.log(chalk.green('✅ Content configuration saved successfully!'));
+    console.log(chalk.green('âœ… Content configuration saved successfully!'));
   }
 
   setEnvIfPresent(key, value) {
@@ -616,14 +622,14 @@ class CredentialManager {
     const missing = this.getMissingCredentials();
 
     if (missing.length > 0) {
-      console.log(chalk.yellow(`\n⚠️  Missing credentials for: ${missing.join(', ')}`));
-      console.log(chalk.gray('Any one AI provider is enough — run: npm run credentials:setup'));
+      console.log(chalk.yellow(`\nâš ï¸  Missing credentials for: ${missing.join(', ')}`));
+      console.log(chalk.gray('Any one AI provider is enough â€” run: npm run credentials:setup'));
       return false;
     }
 
     // Validate YouTube tokens
     if (!this.tokens.youtube) {
-      console.log(chalk.yellow('\n⚠️  YouTube authentication required'));
+      console.log(chalk.yellow('\nâš ï¸  YouTube authentication required'));
       return false;
     }
 
@@ -631,7 +637,7 @@ class CredentialManager {
   }
 
   async testConnections() {
-    console.log(chalk.cyan('\n🔍 Testing API connections...'));
+    console.log(chalk.cyan('\nðŸ” Testing API connections...'));
     
     const results = {
       youtube: false,
@@ -647,9 +653,9 @@ class CredentialManager {
         mine: true
       });
       results.youtube = true;
-      console.log(chalk.green('✅ YouTube API connection successful'));
+      console.log(chalk.green('âœ… YouTube API connection successful'));
     } catch (error) {
-      console.log(chalk.red('❌ YouTube API connection failed'));
+      console.log(chalk.red('âŒ YouTube API connection failed'));
       this.logger.error('YouTube API test failed:', error);
     }
 
@@ -661,9 +667,9 @@ class CredentialManager {
 
         await openai.models.list();
         results.openai = true;
-        console.log(chalk.green('✅ OpenAI API connection successful'));
+        console.log(chalk.green('âœ… OpenAI API connection successful'));
       } catch (error) {
-        console.log(chalk.red('❌ OpenAI API connection failed'));
+        console.log(chalk.red('âŒ OpenAI API connection failed'));
         this.logger.error('OpenAI API test failed:', error);
       }
     }
@@ -673,15 +679,15 @@ class CredentialManager {
 
   // Setup wizard
   async runSetupWizard() {
-    console.log(chalk.cyan.bold('\n🚀 YouTube Automation Agent Setup Wizard'));
+    console.log(chalk.cyan.bold('\nðŸš€ YouTube Automation Agent Setup Wizard'));
     console.log(chalk.gray('Let\'s configure your credentials and settings...\n'));
 
     const setupSteps = [
-      { name: '🎬 YouTube API', action: () => this.setupYouTubeCredentials() },
-      { name: '🤖 AI Service (OpenAI/Gemini)', action: () => this.setupAIService() },
-      { name: '🎙️  Text-to-Speech Service', action: () => this.setupTTSService() },
-      { name: '📺 Channel Configuration', action: () => this.setupChannelConfig() },
-      { name: '📝 Content Configuration', action: () => this.setupContentConfig() }
+      { name: 'ðŸŽ¬ YouTube API', action: () => this.setupYouTubeCredentials() },
+      { name: 'ðŸ¤– AI Service (OpenAI/Gemini)', action: () => this.setupAIService() },
+      { name: 'ðŸŽ™ï¸  Text-to-Speech Service', action: () => this.setupTTSService() },
+      { name: 'ðŸ“º Channel Configuration', action: () => this.setupChannelConfig() },
+      { name: 'ðŸ“ Content Configuration', action: () => this.setupContentConfig() }
     ];
 
     for (const step of setupSteps) {
@@ -689,7 +695,7 @@ class CredentialManager {
       await step.action();
     }
 
-    console.log(chalk.green.bold('\n🎉 Setup completed successfully!'));
+    console.log(chalk.green.bold('\nðŸŽ‰ Setup completed successfully!'));
     console.log(chalk.cyan('You can now run: npm start'));
     
     // Test connections
@@ -706,9 +712,9 @@ class CredentialManager {
           { name: 'OpenAI (GPT-6.2 Sol)', value: 'openai' },
           { name: 'Google Gemini (Gemini 4 Hydrogen)', value: 'gemini' },
           { name: 'OpenRouter (400+ models, one API key)', value: 'openrouter' },
-          { name: 'Kimi (Moonshot AI — K3.1 Pro)', value: 'kimi' },
-          { name: 'MiMo (Xiaomi — V2.6 Pro)', value: 'mimo' },
-          { name: 'GLM (Zhipu AI — GLM-5.3)', value: 'glm' },
+          { name: 'Kimi (Moonshot AI â€” K3.1 Pro)', value: 'kimi' },
+          { name: 'MiMo (Xiaomi â€” V2.6 Pro)', value: 'mimo' },
+          { name: 'GLM (Zhipu AI â€” GLM-5.3)', value: 'glm' },
           { name: 'DeepSeek (V4.1 Flash)', value: 'deepseek' },
           { name: 'MiniMax (M3.1 Flash)', value: 'minimax' },
         ]
@@ -743,7 +749,7 @@ class CredentialManager {
     ]);
 
     if (service === 'openai-tts') {
-      console.log(chalk.green('✅ OpenAI TTS will use your existing OpenAI API key'));
+      console.log(chalk.green('âœ… OpenAI TTS will use your existing OpenAI API key'));
     } else if (service === 'elevenlabs') {
       await this.setupElevenLabsCredentials();
     } else if (service === 'azure') {
@@ -752,7 +758,7 @@ class CredentialManager {
   }
 
   async setupElevenLabsCredentials() {
-    console.log(chalk.cyan('\n🎙️  ElevenLabs Setup'));
+    console.log(chalk.cyan('\nðŸŽ™ï¸  ElevenLabs Setup'));
     console.log(chalk.gray('Get your API key from: https://elevenlabs.io'));
 
     const answers = await inquirer.prompt([
@@ -776,7 +782,7 @@ class CredentialManager {
     };
 
     await this.saveCredentials();
-    console.log(chalk.green('✅ ElevenLabs credentials configured successfully!'));
+    console.log(chalk.green('âœ… ElevenLabs credentials configured successfully!'));
   }
 }
 

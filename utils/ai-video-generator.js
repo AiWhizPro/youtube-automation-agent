@@ -1,3 +1,4 @@
+const { getStorageConfig } = require('./storage-config');
 const OpenAI = require('openai');
 const Replicate = require('replicate');
 const fs = require('fs').promises;
@@ -257,7 +258,7 @@ class AIVideoGenerator {
       const localPaths = [];
 
       for (let i = 0; i < count; i++) {
-        const imagePath = path.join(__dirname, '..', 'data', 'assets', `visual_${Date.now()}_${i}.png`);
+        const imagePath = path.join(getStorageConfig().dataRoot, 'assets', `visual_${Date.now()}_${i}.png`);
         await this.generateImage(enhancedPrompt, imagePath);
         localPaths.push(imagePath);
       }
@@ -1058,7 +1059,7 @@ class AIVideoGenerator {
         'No text, no letters, no typography, no logos, no watermark, no fake documents, no fabricated evidence, no sensational gore.',
         'Wide 16:9 composition, important subject safely inside the frame.'
       ].join(' ');
-      const thumbnailPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail_${Date.now()}.png`);
+      const thumbnailPath = path.join(getStorageConfig().uploadRoot, 'thumbnails', `thumbnail_${Date.now()}.png`);
 
       await this.generateImage(prompt, thumbnailPath);
       // Standardise generated output for YouTube. Headline text is added separately
@@ -1106,7 +1107,7 @@ class AIVideoGenerator {
     
     const paths = [];
     for (let i = 0; i < count; i++) {
-      const assetPath = path.join(__dirname, '..', 'data', 'assets', `visual_sim_${Date.now()}_${i}.info`);
+      const assetPath = path.join(getStorageConfig().dataRoot, 'assets', `visual_sim_${Date.now()}_${i}.info`);
       
       await fs.writeFile(assetPath, JSON.stringify({
         message: 'AI visual asset would be generated here',
@@ -1139,7 +1140,7 @@ class AIVideoGenerator {
   async simulateThumbnailGeneration(script, style) {
     this.logger.info('Simulating thumbnail generation...');
     
-    const thumbnailPath = path.join(__dirname, '..', 'uploads', 'thumbnails', `thumbnail_sim_${Date.now()}.info`);
+    const thumbnailPath = path.join(getStorageConfig().uploadRoot, 'thumbnails', `thumbnail_sim_${Date.now()}.info`);
     await fs.mkdir(path.dirname(thumbnailPath), { recursive: true });
     
     await fs.writeFile(thumbnailPath, JSON.stringify({

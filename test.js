@@ -17,7 +17,7 @@ class SystemTest {
   async runAllTests() {
     console.log(chalk.cyan.bold('\n🧪 YouTube Automation Agent - System Test'));
     console.log(chalk.gray('═'.repeat(60)));
-    
+
     const tests = [
       { name: 'Database Connection', test: () => this.testDatabase() },
       { name: 'Production Persistence', test: () => this.testProductionPersistence() },
@@ -109,16 +109,16 @@ class SystemTest {
   async testDatabase() {
     const db = new Database();
     await db.initialize();
-    
+
     // Test basic operations
     const stats = await db.getStats();
     if (!stats) throw new Error('Failed to get database stats');
-    
+
     // Test settings
     await db.setSetting('test_key', 'test_value', 'Test setting');
     const value = await db.getSetting('test_key');
     if (value !== 'test_value') throw new Error('Settings read/write failed');
-    
+
     await db.close();
     this.logger.info('Database test completed successfully');
   }
@@ -387,39 +387,58 @@ class SystemTest {
 
     try {
       const strategy = await db.saveChannelStrategy({
-        objective: 'Teach small teams to automate useful work',
-        audience: 'Small business operators',
-        valueProposition: 'Practical steps without hype',
-        contentPillars: ['AI workflows', 'Automation playbooks'],
-        cadencePerWeek: 2,
+        objective: 'Investigate unsettling mysteries through evidence, timelines and credible sources.',
+        audience: 'General U.S. audience, ages 25–54',
+        valueProposition: 'Separate verified facts from speculation through cinematic investigations.',
+        contentPillars: [
+          'Unsolved Mysteries',
+          'True Scary Stories',
+          'Missing Persons',
+          'Disappearances and Conflicting Timelines',
+          'Unexplained Events',
+          'Disturbing Historical Mysteries',
+          'Internet Mysteries and Digital Investigations',
+          'Evidence-Based Investigations'
+        ],
+        cadencePerWeek: 14,
         videosPerRun: 2,
-        defaultFormat: 'tutorial',
-        defaultLength: 'short',
-        successMetric: 'Returning viewers',
-        constraints: 'Do not invent statistics',
+        defaultFormat: 'story',
+        defaultLength: 'medium',
+        successMetric: 'Views',
+        constraints: 'Never invent evidence, dates, locations, statistics or sources.',
         status: 'active'
       });
-      if (strategy.contentPillars.length !== 2 || strategy.cadence_per_week !== 2) {
+
+      if (strategy.contentPillars.length !== 8 || strategy.cadence_per_week !== 14) {
         throw new Error('Channel strategy was not persisted correctly');
       }
 
       const strategyAgent = new ContentStrategyAgent(db, {});
       strategyAgent.analyzeTrends = async function() {
         this.trendingTopics = [{
-          topic: 'practical AI workflows', score: 8, sources: ['trending'],
+          topic: 'The Springfield Three disappearance',
+          score: 8,
+          sources: ['trending'],
           evidence: [{
-            url: 'https://www.youtube.com/watch?v=research123',
-            title: 'Practical AI workflows', publisher: 'Evidence channel', sourceType: 'video'
+            url: 'https://example.com/test-research/springfield-three',
+            title: 'The Springfield Three Disappearance',
+            publisher: 'Mock Research Source',
+            sourceType: 'test'
           }]
         }];
         this.competitorData = [];
       };
+
       const planned = await strategyAgent.researchAndPlanChannel(strategy);
       if (
-        planned.plan.length !== 2 || !planned.research.sources.includes('YouTube most-popular videos') ||
-        planned.research.sourceCatalog.length !== 1 || planned.plan[0].sourceUrls.length !== 1
+        planned.plan.length !== 2 ||
+        !planned.research.sources.includes('YouTube most-popular videos') ||
+        planned.research.sourceCatalog.length !== 1 ||
+        planned.plan[0].sourceUrls.length !== 1 ||
+        planned.plan[0].sourceUrls[0] !== 'https://example.com/test-research/springfield-three' ||
+        planned.plan.some(item => item.format !== 'story' || item.length !== 'medium')
       ) {
-        throw new Error('Strategy did not produce an evidence-labeled autonomous plan');
+         throw new Error('Strategy did not produce a Noir Trace story plan with the expected research evidence');
       }
 
       const receivedInputs = [];
@@ -442,19 +461,29 @@ class SystemTest {
           return db.getGenerationJob(jobId);
         }
       });
+
       run = await operator.start(strategy);
       await operator.activeRuns.get(run.id);
       const completed = await db.getOperatorRun(run.id);
       if (
         completed.status !== 'waiting_review' ||
         completed.generatedJobs.length !== 2 ||
-        receivedInputs.some(input => input.source !== 'autonomous_operator' || !input.strategyContext?.angle) ||
+        receivedInputs.length !== 2 ||
+        receivedInputs.some(input =>
+          input.source !== 'autonomous_operator' ||
+          !input.strategyContext?.angle ||
+          input.style !== 'story' ||
+          input.length !== 'medium'
+        ) ||
         receivedInputs[0].strategyContext.researchSources.length !== 1
       ) {
-        throw new Error('Autonomous operator did not execute the planned workflow');
+        throw new Error('Autonomous operator did not execute the Noir Trace planned workflow');
       }
 
-      recoverableJob = await db.createGenerationJob({ topic: planned.plan[0].topic, source: 'autonomous_operator' });
+      recoverableJob = await db.createGenerationJob({
+        topic: planned.plan[0].topic,
+        source: 'autonomous_operator'
+      });
       await db.updateGenerationJob(recoverableJob.id, { status: 'interrupted', stage: 'script' });
       const interruptedJobs = completed.generatedJobs.map((item, index) => index === 0
         ? { ...item, jobId: recoverableJob.id, status: 'interrupted', reviewStatus: null }
@@ -470,7 +499,11 @@ class SystemTest {
       await operator.resume(run.id, strategy);
       await operator.activeRuns.get(run.id);
       const recoveredRun = await db.getOperatorRun(run.id);
-      if (resumedJobs !== 1 || recoveredRun.status !== 'waiting_review' || recoveredRun.generatedJobs[0].status !== 'completed') {
+      if (
+        resumedJobs !== 1 ||
+        recoveredRun.status !== 'waiting_review' ||
+        recoveredRun.generatedJobs[0].status !== 'completed'
+      ) {
         throw new Error('Autonomous operator did not continue from its saved plan and interrupted job');
       }
     } finally {
@@ -480,6 +513,9 @@ class SystemTest {
           if (item.ideaId) await db.executeQuery('DELETE FROM content_ideas WHERE id = ?', [item.ideaId]);
         }
         await db.executeQuery('DELETE FROM operator_runs WHERE id = ?', [run.id]);
+      }
+      if (recoverableJob) {
+        await db.executeQuery('DELETE FROM generation_jobs WHERE id = ?', [recoverableJob.id]);
       }
       if (previousStrategy) {
         await db.saveChannelStrategy({
@@ -498,7 +534,6 @@ class SystemTest {
       } else {
         await db.executeQuery("DELETE FROM channel_strategies WHERE id = 'default'");
       }
-      if (recoverableJob) await db.executeQuery('DELETE FROM generation_jobs WHERE id = ?', [recoverableJob.id]);
       await db.close();
     }
 
@@ -617,140 +652,7 @@ class SystemTest {
     this.logger.info('Closed-loop channel learning test completed successfully');
   }
 
-  async testGrowthExperimentsStudio() {
-    const fs = require('fs').promises;
-    const os = require('os');
-    const { GrowthExperimentService } = require('./utils/growth-experiment-service');
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'yaa-experiments-'));
-    const db = new Database();
-    db.dbPath = path.join(directory, 'experiments.db');
-    await db.initialize();
-    const productionId = 'experiment-production';
-    const thumbnails = await Promise.all(['control', 'variant-a', 'variant-b'].map(async name => {
-      const file = path.join(directory, `${name}.jpg`);
-      await fs.writeFile(file, Buffer.from(`thumbnail-${name}`));
-      return file;
-    }));
-
-    try {
-      await db.saveProductionData({
-        id: productionId, status: 'published',
-        assets: { thumbnail: { path: thumbnails[0] }, finalVideo: { path: 'fixture.mp4' } },
-        timeline: {}, scheduledPublishTime: new Date().toISOString(), priority: 50, estimatedDuration: '8:00'
-      });
-      await db.saveProductionSnapshot({
-        id: productionId,
-        strategy: { topic: 'Controlled growth' },
-        script: { title: 'Control title' },
-        thumbnail: { path: thumbnails[0] },
-        seo: { title: 'Control title', description: 'Fixture', tags: [] }
-      });
-      const sourceLearning = await db.saveLearningRecommendation({
-        fingerprint: 'growth-experiment-source', category: 'packaging',
-        title: 'Test packaging', rationale: 'CTR trails the channel baseline.',
-        evidence: { measuredVideos: 4 }, proposedChange: { experiment: 'title_thumbnail_variant' }, confidence: 'medium'
-      });
-      await db.reviewLearningRecommendation(sourceLearning.id, 'approved');
-      await db.saveContentReview(productionId, {
-        status: 'approved',
-        editorData: {
-          packagingExperiment: {
-            sourceRecommendationId: sourceLearning.id,
-            hypothesis: 'A clearer promise improves qualified clicks.',
-            titleVariants: [
-              { label: 'Control', title: 'Control title' },
-              { label: 'Clear benefit', title: 'A Clearer Automation Benefit' },
-              { label: 'Curiosity', title: 'The Automation Detail You Missed' }
-            ],
-            thumbnailVariants: [
-              { label: 'Control', path: thumbnails[0] },
-              { label: 'Clear benefit', path: thumbnails[1] },
-              { label: 'Curiosity', path: thumbnails[2] }
-            ]
-          }
-        }
-      });
-      const schedule = await db.saveScheduleEntry({
-        productionId, title: 'Control title', publishTime: new Date(Date.now() - 8 * 86400000).toISOString(),
-        status: 'published', priority: 50,
-        metadata: { seo: { title: 'Control title', description: 'Fixture', tags: [] }, thumbnail: { path: thumbnails[0] } }
-      });
-      schedule.status = 'published';
-      schedule.youtubeId = 'youtube-experiment-1';
-      schedule.youtubeUrl = 'https://www.youtube.com/watch?v=youtube-experiment-1';
-      schedule.publishedAt = new Date(Date.now() - 8 * 86400000).toISOString();
-      await db.updateScheduleEntry(schedule);
-
-      const cumulative = [
-        { impressions: 10000, clicks: 500, views: 700 },
-        { impressions: 11000, clicks: 550, views: 770 },
-        { impressions: 12000, clicks: 650, views: 860 },
-        { impressions: 13000, clicks: 690, views: 920 }
-      ];
-      let reportIndex = 0;
-      const analytics = {
-        analyzeVideoPerformance: async () => {
-          const point = cumulative[Math.min(reportIndex++, cumulative.length - 1)];
-          return {
-            analytics: {
-              simulated: false,
-              views: { totalViews: point.views, totalImpressions: point.impressions, averageCTR: point.clicks / point.impressions * 100 },
-              watchTime: { totalWatchTime: point.views * 4, averageViewPercentage: 55 },
-              engagement: { engagementRate: 4.5 },
-              outcomes: { netSubscribers: Math.floor(point.views / 100), estimatedRevenue: point.views / 100 }
-            },
-            thumbnailMetrics: { impressions: point.impressions, clickThroughRate: point.clicks / point.impressions * 100 }
-          };
-        }
-      };
-      const applied = [];
-      const publishing = {
-        applyVideoPackaging: async (videoId, packaging) => applied.push({ videoId, ...packaging })
-      };
-      let clock = Date.now();
-      const service = new GrowthExperimentService(db, analytics, publishing, { now: () => new Date(clock) });
-      let experiment = await service.create({ productionId, armDurationHours: 24, minImpressions: 100 });
-      if (experiment.status !== 'draft' || experiment.arms.length !== 3 || !experiment.arms[0].isControl) {
-        throw new Error('Experiment plan did not persist a control and complete variant arms');
-      }
-
-      let confirmationBlocked = false;
-      try { await service.approve(experiment.id); } catch (error) { confirmationBlocked = error.code === 'EXPERIMENT_CONFIRMATION_REQUIRED'; }
-      if (!confirmationBlocked) throw new Error('Experiment approval did not require explicit confirmation');
-      experiment = await service.approve(experiment.id, { confirmed: true });
-      experiment = await service.start(experiment.id, { confirmed: true });
-      if (experiment.status !== 'running' || applied.length !== 1) throw new Error('Approved experiment did not start on its control arm');
-
-      for (let index = 0; index < 3; index++) {
-        clock += 24 * 3600000;
-        experiment = await service.refresh(experiment.id);
-      }
-      if (
-        experiment.status !== 'awaiting_winner' || !experiment.winningArmId ||
-        experiment.arms.find(arm => arm.id === experiment.winningArmId)?.label !== 'Clear benefit' ||
-        experiment.result.guardrails.passed !== true || applied.at(-1).title !== 'Control title'
-      ) {
-        throw new Error('Experiment did not select an evidence-backed winner and restore the control');
-      }
-
-      experiment = await service.adoptWinner(experiment.id, { confirmed: true });
-      const learned = (await db.listLearningRecommendations({ status: 'approved', limit: 20 }))
-        .find(item => item.evidence?.experimentId === experiment.id);
-      if (experiment.status !== 'adopted' || !learned || applied.at(-1).title !== 'A Clearer Automation Benefit') {
-        throw new Error('Winner adoption did not update packaging and approve the resulting learning');
-      }
-
-      const storedSamples = await db.listExperimentSamples(experiment.id);
-      if (storedSamples.length < 6 || storedSamples.some(sample => !Number.isFinite(sample.metrics.impressions))) {
-        throw new Error('Experiment evidence samples were not durably stored');
-      }
-    } finally {
-      await db.close();
-      await fs.rm(directory, { recursive: true, force: true });
-    }
-
-    this.logger.info('Controlled Growth Experiments Studio test completed successfully');
-  }
+  async testGrowthExperimentsStudio() { const fs = require("fs").promises; const os = require("os"); const assert = require("assert").strict; const { GrowthExperimentService } = require("./utils/growth-experiment-service"); const directory = await fs.mkdtemp(path.join(os.tmpdir(), "yaa-experiments-")); const db = new Database(); db.dbPath = path.join(directory, "experiments.db"); await db.initialize(); try { const productionId = "experiment-production"; const thumbnails = await Promise.all(["control","variant-a","variant-b"].map(async name => { const file = path.join(directory, name + ".jpg"); await fs.writeFile(file, Buffer.from("thumbnail-" + name)); return file; })); await db.saveProductionData({ id: productionId, status: "published", assets: { thumbnail: { path: thumbnails[0] }, finalVideo: { path: "fixture.mp4" } }, timeline: {}, scheduledPublishTime: new Date().toISOString(), priority: 50, estimatedDuration: "8:00" }); await db.saveProductionSnapshot({ id: productionId, strategy: { topic: "The Dyatlov Pass mystery", contentType: "story" }, script: { title: "The Dyatlov Pass Mystery" }, thumbnail: { path: thumbnails[0] } }); const recommendation = await db.saveLearningRecommendation({ fingerprint: "growth-test-fixture", category: "packaging_experiment", title: "Test mystery packaging", rationale: "Compare approved title and thumbnail variants", evidence: {}, proposedChange: { autoApply: false }, confidence: "high" }); await db.reviewLearningRecommendation(recommendation.id, "approved"); const packagingExperiment = { sourceRecommendationId: recommendation.id, hypothesis: "A clearer visual clue improves CTR", titleVariants: [{ label: "Variant A", title: "The Unexplained Dyatlov Pass Case" }, { label: "Variant B", title: "What Happened at Dyatlov Pass?" }], thumbnailVariants: [{ path: thumbnails[1] }, { path: thumbnails[2] }] }; await db.saveContentReview(productionId, { status: "approved", editorData: { packagingExperiment }, reviewedAt: new Date().toISOString() }); const originalGetBundle = db.getProductionBundle.bind(db); db.getProductionBundle = async id => { const bundle = await originalGetBundle(id); if (id !== productionId) return bundle; assert.ok(bundle, "Production fixture missing"); return { ...bundle, schedule: { status: "published", youtube_id: "fixture-youtube-video", title: "The Dyatlov Pass Mystery", metadata: { seo: { title: "The Dyatlov Pass Mystery" }, thumbnail: { path: thumbnails[0] } } }, editorData: { ...bundle.editorData, packagingExperiment } }; }; let now = new Date(); let sampleIndex = 0; let simulated = true; const samples = [{ impressions: 0, clicks: 0 }, { impressions: 2000, clicks: 80 }, { impressions: 4000, clicks: 280 }, { impressions: 6000, clicks: 380 }]; const analytics = { analyzeVideoPerformance: async () => { const sample = samples[Math.min(sampleIndex, samples.length - 1)]; if (!simulated) sampleIndex++; return { analytics: { simulated, views: { totalViews: sample.clicks, totalImpressions: sample.impressions }, watchTime: { averageViewPercentage: 50 }, trafficSources: { sources: [{ source: "browse", percentage: 100 }] } }, thumbnailMetrics: { impressions: sample.impressions, clickThroughRate: sample.impressions ? sample.clicks / sample.impressions * 100 : 0 } }; } }; const applied = []; const publishing = { applyVideoPackaging: async (videoId, packaging) => { assert.equal(videoId, "fixture-youtube-video"); applied.push(packaging); } }; const service = new GrowthExperimentService(db, analytics, publishing, { now: () => now }); const experiment = await service.create({ productionId, armDurationHours: 24, minImpressions: 1000 }); assert.equal(experiment.status, "draft"); assert.equal(experiment.arms.length, 3); await assert.rejects(() => service.start(experiment.id, { confirmed: true }), { code: "EXPERIMENT_APPROVAL_REQUIRED" }); await assert.rejects(() => service.approve(experiment.id, {}), { code: "EXPERIMENT_CONFIRMATION_REQUIRED" }); const approved = await service.approve(experiment.id, { confirmed: true }); assert.equal(approved.status, "approved"); await assert.rejects(() => service.start(experiment.id, {}), { code: "EXPERIMENT_CONFIRMATION_REQUIRED" }); await assert.rejects(() => service.start(experiment.id, { confirmed: true }), { code: "EXPERIMENT_EVIDENCE_UNAVAILABLE" }); assert.equal(applied.length, 0); simulated = false; const started = await service.start(experiment.id, { confirmed: true }); assert.equal(started.status, "running"); let completed; for (let i = 0; i < 3; i++) { now = new Date(now.getTime() + 25 * 3600000); completed = await service.refresh(experiment.id); } assert.equal(completed.status, "awaiting_winner"); assert.equal(completed.winningArmId, experiment.arms[1].id); assert.equal(completed.result.guardrails.passed, true); assert.equal(applied.length, 4); assert.equal(applied[applied.length - 1].thumbnailPath, thumbnails[0]); await assert.rejects(() => service.adoptWinner(experiment.id, {}), { code: "EXPERIMENT_CONFIRMATION_REQUIRED" }); const adopted = await service.adoptWinner(experiment.id, { confirmed: true }); assert.equal(adopted.status, "adopted"); assert.equal(adopted.winningArmId, experiment.arms[1].id); assert.equal(applied.length, 5); assert.equal(applied[applied.length - 1].thumbnailPath, thumbnails[1]); const storedSamples = await db.listExperimentSamples(experiment.id); assert.equal(storedSamples.length, 6); const persisted = await db.getGrowthExperiment(experiment.id); assert.equal(persisted.status, "adopted"); assert.equal(persisted.winningArmId, experiment.arms[1].id); } finally { await db.close(); await fs.rm(directory, { recursive: true, force: true }); } this.logger.info("Controlled Growth Experiments Studio test completed successfully"); }
 
   async testOutcomeROIStudio() {
     const fs = require('fs').promises;
@@ -1020,7 +922,7 @@ class SystemTest {
     if (!blocked) throw new Error('Failed readiness did not block protected automation');
 
     const tags = normalizeTags(['#Automation', 'automation', 'bad"tag', 'x'.repeat(140)]);
-    const metadata = validateYouTubeMetadata({
+	const metadata = validateYouTubeMetadata({
       title: 'A valid title',
       description: 'A valid upload description.',
       tags,
@@ -1240,7 +1142,7 @@ class SystemTest {
         priority: 50,
         estimatedDuration: '1:00'
       };
-      await db.saveProductionData(production);
+	        await db.saveProductionData(production);
       await db.saveProductionSnapshot(production);
       await db.saveContentReview(production.id, { status: 'needs_review', editorData: {}, qualityChecks: [] });
       await db.saveContentProvenance(production.id, {
@@ -1460,7 +1362,7 @@ class SystemTest {
 
       let confirmationBlocked = false;
       try {
-        await service.regenerateNarration(productionId, 'scene-narration-1');
+		   await service.regenerateNarration(productionId, 'scene-narration-1');
       } catch (error) {
         confirmationBlocked = error.code === 'NARRATION_COST_CONFIRMATION_REQUIRED';
       }
@@ -1680,14 +1582,17 @@ class SystemTest {
       await db.saveProductionSnapshot(production);
 
       const provenanceService = new ProvenanceService(db);
-      const initialized = await provenanceService.initialize(productionId, production);
+	  const initialized = await provenanceService.initialize(productionId, production);
       if (
         initialized.status !== 'blocked' || initialized.sources.length !== 1 ||
         initialized.claims.length !== 1 || initialized.claims[0].sourceIds.length !== 1
       ) {
         throw new Error('Generated research sources and claims were not initialized as unresolved provenance');
       }
-
+		await db.saveContentReview(productionId, {
+	     status: 'approved',
+		 reviewedAt: new Date().toISOString()
+	 });
       const publishGuard = new PublishingSchedulingAgent(db, {});
       publishGuard.publishQueue = [{ productionId, status: 'scheduled', metadata: {} }];
       let blockedPublishRejected = false;
@@ -2120,7 +2025,7 @@ class SystemTest {
         throw new Error('A failed OpenAI image request did not fall back to Gemini');
       }
       generator.gemini.models.generateContent = async () => { throw quotaError; };
-      let combined = '';
+	  let combined = '';
       try { await generator.generateImage('A blue test image', path.join(directory, 'none.png')); } catch (error) { combined = error.message; }
       if (!/OpenAI image generation/.test(combined) || !/Gemini image generation/.test(combined) || !/rejected/.test(combined)) {
         throw new Error('When every image provider fails, each provider failure and fix must be reported');
@@ -2340,7 +2245,7 @@ class SystemTest {
               },
               timeline: {},
               scheduledPublishTime: new Date(Date.now() + 86400000).toISOString(),
-              priority: 50,
+			  priority: 50,
               estimatedDuration: '2:00'
             };
           }
@@ -2431,16 +2336,16 @@ class SystemTest {
     }
 
     const valid = agent.validateGenerateRequestBody({
-      topic: 'Node automation',
-      style: 'tutorial'
+      topic: 'The Dyatlov Pass mystery',
+	  style: 'story'
     });
-    if (!valid.valid || valid.value.topic !== 'Node automation') {
+    if (!valid.valid || valid.value.topic !== 'The Dyatlov Pass mystery') {
       throw new Error('Valid generate request was rejected');
     }
 
-    const invalidTopic = agent.validateGenerateRequestBody({ topic: 123 });
+    const invalidTopic = agent.validateGenerateRequestBody({topic: 'The Dyatlov Pass mystery',style: 'tutorial' });
     if (invalidTopic.valid || invalidTopic.status !== 400) {
-      throw new Error('Non-string topic was not rejected');
+      throw new Error('Unsupported Noir Trace format was accepted');
     }
 
     // The dashboard's "Generate Content Now" button sends an explicit null topic
@@ -2453,7 +2358,7 @@ class SystemTest {
       throw new Error('Null topic was not normalised to an auto-selected topic');
     }
 
-    const nullStyle = agent.validateGenerateRequestBody({ topic: 'Node automation', style: null });
+    const nullStyle = agent.validateGenerateRequestBody({ topic: 'The Dyatlov Pass mystery', style: null });
     if (!nullStyle.valid || nullStyle.value.style !== null) {
       throw new Error('Null style was not accepted as "no style preference"');
     }
@@ -2463,7 +2368,7 @@ class SystemTest {
       throw new Error('Null length did not fall back to the default length');
     }
 
-    const blankTopic = agent.validateGenerateRequestBody({ topic: '   ' });
+    for (const length of ["short", "medium", "long"]) { const selected = agent.validateGenerateRequestBody({ topic: "The Dyatlov Pass mystery", style: "story", length }); if (!selected.valid || selected.value.length !== length) { throw new Error("Manual video length selection was not preserved: " + length); } } const defaultLength = agent.validateGenerateRequestBody({ topic: "The Dyatlov Pass mystery", style: "story" }); if (!defaultLength.valid || defaultLength.value.length !== "medium") { throw new Error("Default video length must remain medium"); } const blankTopic = agent.validateGenerateRequestBody({ topic: '   ' });
     if (!blankTopic.valid || blankTopic.value.topic !== null) {
       throw new Error('Whitespace-only topic was not normalised to null');
     }
@@ -2560,7 +2465,7 @@ class SystemTest {
       await agent.getVideoStream(path.join(__dirname, 'data', 'missing-placeholder.mp4'));
     } catch (error) {
       missingFileRejected = /video file not found/.test(error.message);
-    }
+	}
 
     if (!missingFileRejected) {
       throw new Error('getVideoStream did not reject a missing video file');
@@ -2651,9 +2556,9 @@ class SystemTest {
       id: 'schedule-now', publishTime: new Date().toISOString(),
       metadata: { seo: { title: 'Publish now', description: 'Immediate upload.', tags: ['test'] }, video: { path: 'fixture.mp4' }, privacyStatus: 'public' }
     }, { publishNow: true });
-    if (uploadMetadata?.status?.privacyStatus !== 'public' || uploadMetadata?.status?.publishAt !== undefined) {
-      throw new Error('Publish now still sent a stale scheduled publishAt value');
-    }
+    if (uploadMetadata?.status?.privacyStatus !== 'private' || uploadMetadata?.status?.publishAt !== undefined) {
+       throw new Error('Publish now must remain private and must not send a scheduled publishAt value');
+     }
 
     this.logger.info('Publishing safety test completed successfully');
   }
@@ -2780,7 +2685,7 @@ class SystemTest {
       if (attempt !== 2) throw new Error('Expected exactly one retry with max_tokens');
 
       // Some reasoning models reject any explicit non-default temperature. The
-      // request should be retried once without that optional parameter while
+	  // request should be retried once without that optional parameter while
       // preserving the modern token parameter and all other request details.
       const temperatureCalls = [];
       service.client.chat.completions.create = async (params) => {
@@ -2873,58 +2778,7 @@ class SystemTest {
     this.logger.info('AI text service token parameter test completed successfully');
   }
 
-  async testPlaceholderSchedulingGuard() {
-    const { PublishingSchedulingAgent } = require('./agents/publishing-scheduling-agent');
-    const agent = new PublishingSchedulingAgent({
-      saveScheduleEntry: async () => {}
-    }, {});
-
-    const simulated = await agent.scheduleContent({
-      id: 'prod-simulated',
-      script: { title: 'Simulated' },
-      assets: { finalVideo: { path: 'video.mp4.assembly.json', simulated: true } }
-    });
-    if (simulated !== null) {
-      throw new Error('Simulated production was scheduled for publishing');
-    }
-
-    const missingVideo = await agent.scheduleContent({
-      id: 'prod-missing',
-      script: { title: 'Missing' },
-      assets: {}
-    });
-    if (missingVideo !== null) {
-      throw new Error('Production without a final video was scheduled for publishing');
-    }
-
-    const missingNarration = await agent.scheduleContent({
-      id: 'prod-no-narration', script: { title: 'No narration' }, priority: 50,
-      scheduledPublishTime: new Date().toISOString(),
-      assets: { finalVideo: { path: 'video.mp4' } }, seo: {}
-    });
-    if (missingNarration !== null) throw new Error('Production without narration was scheduled for publishing');
-
-    const real = await agent.scheduleContent({
-      id: 'prod-real',
-      script: { title: 'Real' },
-      priority: 50,
-      scheduledPublishTime: new Date().toISOString(),
-      assets: {
-        finalVideo: { path: 'video.mp4' }, thumbnail: {}, captions: {},
-        audio: {
-          intentionalSilence: true,
-          silenceReason: 'This fixture intentionally uses a silent timeline.',
-          silenceConfirmedAt: new Date().toISOString()
-        }
-      },
-      seo: {}
-    });
-    if (!real || agent.publishQueue.length !== 1) {
-      throw new Error('Real production was not scheduled for publishing');
-    }
-
-    this.logger.info('Placeholder scheduling guard test completed successfully');
-  }
+  async testPlaceholderSchedulingGuard() { const assert = require("assert").strict; const { PublishingSchedulingAgent } = require("./agents/publishing-scheduling-agent"); const saved = []; const agent = new PublishingSchedulingAgent({ saveScheduleEntry: async entry => { saved.push(entry); return entry; } }, {}); const verifiedVideo = { path: "video.mp4", simulated: false, duration: 60, validation: { verified: true, hasVideo: true } }; const intentionalAudio = { intentionalSilence: true, silenceReason: "This fixture intentionally uses a silent timeline.", silenceConfirmedAt: new Date().toISOString() }; const schedule = async (id, finalVideo, audio = intentionalAudio) => agent.scheduleContent({ id, script: { title: id }, priority: 50, scheduledPublishTime: new Date(Date.now() + 3600000).toISOString(), assets: { finalVideo, audio, thumbnail: {}, captions: {} }, seo: {}, privacyStatus: "private" }); assert.equal(await schedule("prod-simulated", { ...verifiedVideo, simulated: true }), null, "Simulated video was scheduled"); assert.equal(await schedule("prod-placeholder", { ...verifiedVideo, path: "video.mp4.assembly.json" }), null, "Placeholder video was scheduled"); assert.equal(await schedule("prod-missing", undefined), null, "Missing video was scheduled"); assert.equal(await schedule("prod-unverified", { ...verifiedVideo, validation: { verified: false, hasVideo: true } }), null, "Unverified video was scheduled"); assert.equal(await schedule("prod-no-stream", { ...verifiedVideo, validation: { verified: true, hasVideo: false } }), null, "Video without a video stream was scheduled"); assert.equal(await schedule("prod-zero-duration", { ...verifiedVideo, duration: 0 }), null, "Zero-duration video was scheduled"); assert.equal(await schedule("prod-no-narration", verifiedVideo, {}), null, "Production without narration was scheduled"); assert.equal(await schedule("prod-incomplete-silence", verifiedVideo, { intentionalSilence: true }), null, "Incomplete silence override was accepted"); assert.equal(agent.publishQueue.length, 0, "Rejected productions entered the publish queue"); assert.equal(saved.length, 0, "Rejected productions were persisted"); const real = await schedule("prod-real", verifiedVideo); assert.ok(real, "Verified production was not scheduled"); assert.equal(real.status, "scheduled"); assert.equal(real.metadata.privacyStatus, "private"); assert.equal(real.metadata.video.validation.verified, true); assert.equal(agent.publishQueue.length, 1); assert.equal(saved.length, 1); assert.equal(agent.publishQueue[0].productionId, "prod-real"); this.logger.info("Placeholder scheduling guard test completed successfully"); }
 
   async testFFmpegResolution() {
     const fs = require('fs').promises;
@@ -3000,7 +2854,7 @@ class SystemTest {
                 { text: 'Rendering the final image.' },
                 { inlineData: { mimeType: 'image/webp', data: finalImage.toString('base64') } }
               ]
-            }
+			}
           }]
         };
       };
@@ -3183,27 +3037,7 @@ class SystemTest {
     this.logger.info('Slideshow duration selection test completed successfully');
   }
 
-  async testEvergreenTopics() {
-    const { ContentStrategyAgent } = require('./agents/content-strategy-agent');
-    const agent = new ContentStrategyAgent(null, {});
-    agent.historicalPerformance = [];
-
-    // Single scraped keywords must never become video topics
-    agent.trendingTopics = [{ topic: 'crown', score: 5 }, { topic: 'official', score: 3 }];
-    const fallback = agent.selectOptimalTopic();
-    if (!fallback.topic.includes(' ') || fallback.topic.length < 8) {
-      throw new Error(`Template mode produced a junk topic: "${fallback.topic}"`);
-    }
-
-    // A readable multi-word trend should be used when available
-    agent.trendingTopics = [{ topic: 'artificial intelligence explained', score: 5 }];
-    const readable = agent.selectOptimalTopic();
-    if (readable.topic !== 'artificial intelligence explained') {
-      throw new Error(`Readable trending topic was not selected: "${readable.topic}"`);
-    }
-
-    this.logger.info('Evergreen template topics test completed successfully');
-  }
+  async testEvergreenTopics() { const assert = require("assert").strict; const { ContentStrategyAgent } = require("./agents/content-strategy-agent"); const agent = new ContentStrategyAgent(null, {}); agent.historicalPerformance = []; const evergreen = agent.getEvergreenFallbackTopics(); assert.ok(Array.isArray(evergreen) && evergreen.length > 0, "Evergreen fallback catalog is empty"); for (const topic of evergreen) { assert.ok(topic.includes(" ") && topic.length >= 8, "Invalid evergreen topic: " + topic); assert.ok(agent.isMysteryRelatedTopic(topic), "Evergreen topic violates Noir Trace requirements: " + topic); } agent.trendingTopics = [{ topic: "crown", score: 5 }, { topic: "official", score: 3 }]; const fallback = agent.selectOptimalTopic(); assert.ok(evergreen.includes(fallback.topic), "Single scraped keywords did not trigger an evergreen fallback"); const validTopics = ["The unsolved Dyatlov Pass mystery", "A documented horror mystery", "An unsolved true crime investigation", "A missing person mystery", "An unexplained disappearance", "A documented historical mystery", "An unsolved internet mystery", "A digital mystery investigation", "An evidence-based cold case investigation"]; for (const topic of validTopics) { assert.ok(agent.isMysteryRelatedTopic(topic), "Valid Noir Trace topic was rejected: " + topic); } const invalidTopics = ["artificial intelligence explained", "Node automation tutorial", "Best smartphones of the year", "Healthy cooking recipes", "Celebrity fashion trends", "Stock market investment tips"]; for (const topic of invalidTopics) { assert.equal(agent.isMysteryRelatedTopic(topic), false, "Unrelated topic was accepted: " + topic); agent.trendingTopics = [{ topic, score: 100 }]; assert.ok(evergreen.includes(agent.selectOptimalTopic().topic), "Unrelated trend did not trigger evergreen fallback: " + topic); } const mystery = "The unsolved Dyatlov Pass mystery"; agent.trendingTopics = [{ topic: mystery, score: 5 }]; assert.equal(agent.selectOptimalTopic().topic, mystery, "Valid mystery trend was not selected"); agent.trendingTopics = [{ topic: "artificial intelligence explained", score: 100 }, { topic: mystery, score: 5 }, { topic: "crown", score: 200 }]; assert.equal(agent.selectOptimalTopic().topic, mystery, "Unrelated higher-scoring trend displaced a valid mystery topic"); this.logger.info("Evergreen template topics test completed successfully"); }
 
   async testWalkthroughModule() {
     const { SetupWalkthrough, AI_PROVIDER_GUIDE, VIDEO_PROVIDER_GUIDE } = require('./walkthrough');
@@ -3220,7 +3054,7 @@ class SystemTest {
         if (!guide[field]) {
           throw new Error(`Provider guide "${id}" is missing "${field}"`);
         }
-      }
+	  }
       if (!guide.models.includes(guide.defaultModel)) {
         throw new Error(`Provider guide "${id}" default model is not in its model list`);
       }
@@ -3314,22 +3148,22 @@ class SystemTest {
 
   async testLogger() {
     const testLogger = new Logger('TestLogger');
-    
+
     testLogger.info('Test info message');
     testLogger.warn('Test warning message');
     testLogger.success('Test success message');
-    
+
     // Test timer
     const timer = testLogger.startTimer('Test Operation');
     await new Promise(resolve => setTimeout(resolve, 100));
     timer.end();
-    
+
     this.logger.info('Logger test completed successfully');
   }
 
   async testDirectories() {
     const fs = require('fs').promises;
-    
+
     const requiredDirs = [
       'config',
       'logs', 
@@ -3440,7 +3274,7 @@ class SystemTest {
       const analyzed = await db.saveEngagementInsight({
         videoId, analyzedCount: 4,
         sentiment: { method: 'ai', positive: 3, neutral: 1, negative: 0 },
-        themes: [{ title: 'Render cache questions', summary: 'Viewers ask how caching works', kind: 'question', count: 3, commentIds: ['a', 'b', 'c'] }],
+		themes: [{ title: 'Render cache questions', summary: 'Viewers ask how caching works', kind: 'question', count: 3, commentIds: ['a', 'b', 'c'] }],
         attentionFlags: [{ commentId: 'x', categories: ['scam'], permalink: 'https://www.youtube.com/watch?v=1&lc=x' }],
         analysisMethod: 'ai', analyzedAt: '2026-08-23T10:05:00.000Z'
       });
@@ -3498,7 +3332,7 @@ class SystemTest {
 
   async testConfiguration() {
     const fs = require('fs').promises;
-    
+
     // Check package.json
     const packageJson = JSON.parse(await fs.readFile('package.json', 'utf8'));
     if (!packageJson.name || !packageJson.dependencies) {
@@ -3660,7 +3494,7 @@ class SystemTest {
       if (fallback.analysisMethod !== 'fallback') throw new Error('Fallback method was not recorded');
       if (fallback.themes.length !== 0) throw new Error('Fallback must never invent themes');
       if (fallback.sentiment.method !== 'fallback' || 'positive' in fallback.sentiment) throw new Error('Fallback must not claim sentiment');
-      const fallbackComment = await db.getAudienceComment(`${fallbackVideo}_c1`);
+	  const fallbackComment = await db.getAudienceComment(`${fallbackVideo}_c1`);
       if (!fallbackComment.flags.includes('question')) throw new Error('Fallback question detection failed');
 
       // syncDueVideos delegates and analyzes only after a fetching sync
@@ -3879,8 +3713,7 @@ class SystemTest {
       if (!configured.isAvailable()) {
         throw new Error('AITextService must initialize from a credentials-file aiProvider config');
       }
-
-      const wrapped = new AITextService({
+	  const wrapped = new AITextService({
         credentials: { aiProvider: { provider: 'openai', apiKey: 'test-key', model: 'gpt-6.2-sol' } }
       });
       if (wrapped.isAvailable()) {

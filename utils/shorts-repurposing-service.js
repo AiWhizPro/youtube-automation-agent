@@ -1,6 +1,7 @@
+const { getStorageConfig } = require('./storage-config');
 const fs = require('fs').promises;
 const path = require('path');
-const { runFFmpeg } = require('./ffmpeg');
+const { runFFmpeg, probeMedia } = require('./ffmpeg');
 const { Logger } = require('./logger');
 
 const LAYOUTS = new Set(['blur', 'crop', 'stacked']);
@@ -33,7 +34,7 @@ class ShortsRepurposingService {
     this.db = db;
     this.publishing = publishing;
     this.logger = options.logger || new Logger('ShortsRepurposing');
-    this.dataRoot = options.dataRoot || path.join(__dirname, '..', 'data', 'shorts');
+    this.dataRoot = options.dataRoot || path.join(getStorageConfig().dataRoot, 'shorts');
     this.width = Number(options.width || 1080);
     this.height = Number(options.height || 1920);
     this.runFFmpeg = options.runFFmpeg || runFFmpeg;
@@ -279,6 +280,9 @@ class ShortsRepurposingService {
       ? `${clip.description}\n\nWatch the full video: ${parentUrl}`.slice(0, 5000)
       : clip.description;
     const audio = bundle.assets?.audio || {};
+    const media = await probeMedia(clip.outputPath);
+    if (!media.hasVideo || !Number.isFinite(media.duration) || media.duration <= 0) throw new Error('Rendered Short failed media verification');
+    if (!media.hasAudio && audio.intentionalSilence !== true) throw new Error('Rendered Short has no audio stream');
     const schedule = await this.publishing.scheduleContent({
       id: clip.id,
       script: { title: clip.title },
@@ -288,7 +292,7 @@ class ShortsRepurposingService {
         tags: [...new Set([...(clip.tags || []), 'Shorts'])]
       },
       assets: {
-        finalVideo: { path: clip.outputPath, simulated: false, aspectRatio: '9:16', duration: clip.duration },
+        finalVideo: { path: clip.outputPath, simulated: false, aspectRatio: '9:16', duration: media.duration, validation: { ...media, verified: true } },
         audio,
         captions: clip.captionsPath ? { path: clip.captionsPath } : null,
         thumbnail: null

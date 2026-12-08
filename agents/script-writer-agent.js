@@ -59,7 +59,7 @@ class ScriptWriterAgent {
         return aiScript;
       }
       
-      this.logger.info('Using template script generation');
+      throw new Error('Noir Trace requires a valid AI-generated story. Generic template fallback is disabled.');
       // Generate script components
       const hook = await this.generateHook(strategy);
       const introduction = await this.generateIntroduction(strategy);
@@ -110,7 +110,7 @@ async generateScriptWithAI(strategy, template) {
   const prompt = `You are the investigative story writer for Noir Trace.
 
 CHANNEL:
-Noir Trace investigates unsolved mysteries, true scary stories, missing persons, disappearances, unexplained events, disturbing historical mysteries, and internet or digital mysteries.
+Noir Trace creates fictional horror, fictional mysteries, unexplained phenomena, cryptic-code mysteries, digital mysteries, and non-person-focused historical investigations for USA audiences. Never create stories about real victims, perpetrators, missing persons, identifiable real people, or personal tragedies. Clearly identify fictional stories as fiction in the opening narration and title. Fictional characters and events must never be presented as real evidence.
 
 FORMAT:
 Write one complete investigative STORY only. Never write a tutorial, explainer, review, list, guide, or educational lesson.
@@ -137,17 +137,17 @@ RETURN ONLY VALID JSON:
 }
 
 STORY REQUIREMENTS:
-- Open with the strongest documented detail, contradiction, or unanswered question. No greeting or channel introduction before the hook.
-- Keep the viewer interested throughout the story. Introduce meaningful developments, evidence, contradictions, and unanswered questions as the narrative progresses.
+- Begin immediately with a compelling, topic-specific spoken hook. For Shorts, deliver the initial curiosity trigger within 1-3 seconds. For long-form videos, establish the central mystery within 5-15 seconds. Use documented details for factual stories and clearly labeled fictional premises for fiction. No greeting, logo introduction, subscription request, or channel introduction before the hook.
+- Maintain audience retention through progressive revelations, suspense, meaningful contradictions, curiosity gaps, and natural narrative transitions. For Shorts, aim for meaningful developments every 5-10 seconds where appropriate. For long-form videos, aim for secondary hooks every 30-60 seconds where appropriate. Avoid repetitive questions, artificial suspense, misleading clickbait, and filler. Resolve the opening promise before the final subscription CTA.
 - Establish a clear chronology wherever the sources support one.
 - Separate confirmed facts, witness accounts, disputed claims, theories, and unknown details.
 - Include credible alternative explanations where relevant.
-- Never invent evidence, quotations, statistics, dates, people, locations, official statements, interviews, or investigative findings.
+- For factual investigations, never invent evidence, quotations, statistics, dates, people, locations, official statements, interviews, or investigative findings. Fiction may contain invented characters and events only when clearly identified as fiction; never present invented evidence as factual.
 - Never claim research experience or access to material that was not supplied.
 - Every section must contribute meaningful information. Do not repeat details or add filler to reach a runtime.
 - Protect private individuals. Do not reveal private contact details or information that could enable someone to identify, locate, or track them.
 - Use only the supplied research sources. Do not invent URLs.
-- If the evidence cannot support the requested length, write a shorter, complete story.
+- Respect the selected video length and existing duration mapping. Never pad the story or silently change the selected length. If sufficient material is unavailable, reject the generation so a suitable topic can be selected.
 - End with a concise conclusion and one subscription CTA.
 
 SCRIPT DETAILS:
@@ -244,7 +244,7 @@ Write complete spoken narration, not an outline or writing instructions. Return 
   }
 
   normalizeAIHook(hook) {
-    const text = typeof hook === 'object' && hook !== null ? hook.text : hook;
+    const text = typeof hook === 'object' && hook !== null ? hook.text : hook; if (typeof text !== 'string' || !text.trim() || /^(hey everyone|hello everyone|welcome back|welcome to|subscribe now)\b/i.test(text.trim())) { throw new Error('Invalid Noir Trace opening hook'); }
     return {
       type: 'ai',
       text: String(text).trim(),

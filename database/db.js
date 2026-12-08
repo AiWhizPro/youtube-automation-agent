@@ -1,11 +1,12 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
+const { getStorageConfig } = require('../utils/storage-config');
 const fs = require('fs').promises;
 const { Logger } = require('../utils/logger');
 
 class Database {
   constructor() {
-    this.dbPath = path.join(__dirname, '..', 'data', 'youtube_automation.db');
+    this.dbPath = getStorageConfig().databasePath;
     this.db = null;
     this.logger = new Logger('Database');
   }
@@ -674,9 +675,12 @@ class Database {
       ['content_backup_enabled', 'true', 'Enable content backup'],
       ['notification_enabled', 'true', 'Enable system notifications'],
       ['approval_required', 'true', 'Require human approval before scheduling generated content'],
-      ['automation_paused', 'false', 'Pause generation and publishing automation'],
+      ['automation_paused', 'true', 'Pause generation and publishing automation'],
       ['channel_timezone', 'America/Chicago', 'Timezone used to present channel schedules'],
-      ['max_daily_posts', '1', 'Maximum posts per day'],
+      ['max_daily_posts', '6', 'Maximum posts per day'],
+      ['daily_long_form_quota', '2', 'Default daily long-form production quota'],
+      ['daily_shorts_quota', '4', 'Default daily Shorts production quota'],
+      ['additional_production_approval_required', 'true', 'Require dashboard approval for additional production'],
       ['content_buffer_days', '3', 'Days of content to keep in buffer'],
       ['video_provider', 'slideshow', 'Video provider: slideshow, auto, seedance, minimax_h3, google_omni, kling, or wan'],
       ['video_provider_order', 'seedance,minimax_h3,google_omni,kling,wan,slideshow', 'Provider priority used by automatic routing'],

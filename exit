@@ -1,0 +1,270 @@
+[1mdiff --git a/agents/content-strategy-agent.js b/agents/content-strategy-agent.js[m
+[1mindex 3d29a58..d4adfbb 100644[m
+[1m--- a/agents/content-strategy-agent.js[m
+[1m+++ b/agents/content-strategy-agent.js[m
+[36m@@ -226,10 +226,13 @@[m [mclass ContentStrategyAgent {[m
+       .slice(0, 50);[m
+   }[m
+ [m
+   async generateContentStrategy(requestedTopic = null) {[m
+     try {[m
+[32m+[m[32m      if (requestedTopic && !this.isMysteryRelatedTopic(requestedTopic)) {[m
+[32m+[m[32m        throw new Error('Noir Trace accepts mystery, true-crime, disappearance, scary-story, and unexplained-event topics only.');[m
+[32m+[m[32m      }[m
+       let topic, angle, targetAudience, contentType;[m
+ [m
+       const aiStrategy = await this.generateContentStrategyWithAI(requestedTopic);[m
+       if (aiStrategy) {[m
+         await this.db.saveContentStrategy(aiStrategy);[m
+[36m@@ -330,14 +333,15 @@[m [mclass ContentStrategyAgent {[m
+     return { research, plan };[m
+   }[m
+ [m
+   async generateAutonomousPlanWithAI(channelStrategy, research, targetCount) {[m
+     if (!this.aiTextService.isAvailable()) return [];[m
+[31m-    const prompt = `You are the strategy lead for an autonomous YouTube channel.[m
+[31m-Turn the channel strategy and the supplied research signals into a focused content plan.[m
+[32m+[m[32m    const prompt = `You are the investigative story strategist for Noir Trace.[m
+[32m+[m[32mCreate a focused plan of complete mystery, disappearance, true-scary-story, unexplained-event, or documented historical-investigation videos only.[m
+[32m+[m[32mNever create tutorials, explainers, lists, reviews, guides, lessons, celebrity stories, movie content, or unrelated entertainment.[m
+ Return only a valid JSON array with exactly ${targetCount} items using this shape:[m
+[31m-[{"topic":"specific video topic","pillar":"one exact content pillar from the supplied strategy","angle":"distinct audience-relevant angle","rationale":"why this advances the channel objective using the supplied evidence","format":"explainer|tutorial|list|review|story","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}][m
+[32m+[m[32m[{"topic":"specific mystery or documented case","pillar":"one exact content pillar from the supplied strategy","angle":"evidence-led narrative angle","rationale":"why this advances the channel objective using supplied evidence","format":"story","length":"short|medium|long","sourceUrls":["exact URL from the supplied source catalog"]}][m
+ [m
+ Channel objective: ${channelStrategy.objective}[m
+ Audience: ${channelStrategy.audience}[m
+ Value proposition: ${channelStrategy.value_proposition || 'not specified'}[m
+ Content pillars: ${(channelStrategy.contentPillars || []).join(', ')}[m
+[36m@@ -369,43 +373,41 @@[m [mDo not invent trend data, statistics, sources, URLs, or factual claims. Use only[m
+     const recent = new Set(research.recentTopics.map(topic => String(topic).toLowerCase()));[m
+     const readableSignals = research.signals[m
+       .map(signal => signal.topic)[m
+       .filter(topic => topic.includes(' ') && topic.length >= 8 && !recent.has(topic.toLowerCase()));[m
+     const pillars = channelStrategy.contentPillars || [];[m
+[31m-    const pillarTopics = pillars.map(pillar => `${pillar}: a practical guide for ${channelStrategy.audience}`);[m
+[31m-    const candidates = [...readableSignals, ...pillarTopics, ...this.getEvergreenFallbackTopics()];[m
+[32m+[m[32m    const mysterySignals = readableSignals.filter(topic => this.isMysteryRelatedTopic(topic));[m
+[32m+[m[32m    const candidates = [...mysterySignals, ...this.getEvergreenFallbackTopics()][m
+[32m+[m[32m      .filter(topic => !recent.has(String(topic).toLowerCase()));[m
+ [m
+     return candidates.slice(0, targetCount).map((topic, index) => ({[m
+       topic,[m
+       pillar: pillars.find(pillar => topic.toLowerCase().includes(String(pillar).toLowerCase())) || pillars[index % Math.max(1, pillars.length)] || '',[m
+[31m-      angle: `${topic} through the lens of ${channelStrategy.value_proposition || channelStrategy.objective}`,[m
+[32m+[m[32m      angle: `The documented timeline, available evidence, conflicting accounts, and unanswered questions surrounding ${topic}`,[m
+       rationale: readableSignals.includes(topic)[m
+         ? 'Matches a current YouTube or configured competitor signal and fits the channel strategy.'[m
+         : research.approvedLearnings.length[m
+           ? `Builds an evergreen topic from the channel strategy while applying approved learning: ${research.approvedLearnings[0].title}.`[m
+           : 'Builds an evergreen topic from the channel strategy when live research signals are limited.',[m
+[31m-      format: index === 0 ? channelStrategy.default_format : ['explainer', 'tutorial', 'list'][index % 3],[m
+[32m+[m[32m      format: 'story',[m
+       length: channelStrategy.default_length,[m
+       sourceUrls: research.signals.find(signal => signal.topic === topic)?.evidence?.map(source => source.url) || [][m
+     }));[m
+   }[m
+ [m
+   normalizeAutonomousPlan(plan, channelStrategy, targetCount, research = {}) {[m
+[31m-    const formats = new Set(['explainer', 'tutorial', 'list', 'review', 'story']);[m
+     const lengths = new Set(['short', 'medium', 'long']);[m
+     const allowedSourceUrls = new Set((research.sourceCatalog || []).map(source => source.url));[m
+     const pillars = channelStrategy.contentPillars || [];[m
+     const seen = new Set();[m
+     return plan[m
+       .map(item => ({[m
+         topic: String(item.topic || '').trim().slice(0, 200),[m
+         pillar: pillars.find(pillar => String(pillar).toLowerCase() === String(item.pillar || '').trim().toLowerCase()) || '',[m
+         angle: String(item.angle || '').trim().slice(0, 500),[m
+         rationale: String(item.rationale || '').trim().slice(0, 1000),[m
+[31m-        format: formats.has(String(item.format || '').toLowerCase())[m
+[31m-          ? String(item.format).toLowerCase()[m
+[31m-          : channelStrategy.default_format,[m
+[32m+[m[32m        format: 'story',[m
+         length: lengths.has(String(item.length || '').toLowerCase())[m
+           ? String(item.length).toLowerCase()[m
+           : channelStrategy.default_length,[m
+         sourceUrls: [...new Set((Array.isArray(item.sourceUrls) ? item.sourceUrls : [])[m
+           .map(url => String(url))[m
+[36m@@ -415,10 +417,11 @@[m [mDo not invent trend data, statistics, sources, URLs, or factual claims. Use only[m
+         const key = item.topic.toLowerCase();[m
+         if (!item.topic || seen.has(key)) return false;[m
+         seen.add(key);[m
+         return true;[m
+       })[m
+[32m+[m[32m      .filter(item => this.isMysteryRelatedTopic(item.topic))[m
+       .slice(0, targetCount);[m
+   }[m
+ [m
+   async generateContentStrategyWithAI(requestedTopic = null) {[m
+     if (!this.aiTextService.isAvailable()) {[m
+[36m@@ -428,23 +431,24 @@[m [mDo not invent trend data, statistics, sources, URLs, or factual claims. Use only[m
+ [m
+     const trendingTopics = this.trendingTopics[m
+       .slice(0, 10)[m
+       .map(topic => topic.topic)[m
+       .join(', ');[m
+[31m-    const prompt = `You are selecting a YouTube content strategy.[m
+[32m+[m[32m    const prompt = `You are selecting an investigative-story content strategy for Noir Trace.[m
+[32m+[m[32mOnly choose unsolved mysteries, true-crime cases, missing-person cases, disappearances, true scary stories, unexplained events, internet mysteries, or documented historical mysteries. Reject tutorials, explainers, lists, reviews, guides, celebrity/movie content, and unrelated entertainment.[m
+ Return only valid JSON with this exact shape:[m
+ {[m
+   "topic": "specific video topic",[m
+   "angle": "distinct content angle",[m
+   "targetAudience": "specific audience",[m
+[31m-  "contentType": "Tutorial|Explainer|List|Review|Story|News",[m
+[32m+[m[32m  "contentType": "Story",[m
+   "keywords": ["keyword"][m
+ }[m
+ [m
+ Requested topic: ${requestedTopic || 'none'}[m
+ Trending topics available: ${trendingTopics || 'Technology Trends'}[m
+[31m-Channel target audience: ${process.env.TARGET_AUDIENCE || 'General audience interested in educational content'}[m
+[32m+[m[32mChannel target audience: ${process.env.TARGET_AUDIENCE || 'General U.S. audience, ages 25–54, interested in mysteries and investigative storytelling'}[m
+ Avoid fabricated claims and unsupported numbers.`;[m
+ [m
+     try {[m
+       const response = await this.aiTextService.generateText(prompt, {[m
+         maxTokens: 1000,[m
+[36m@@ -454,10 +458,13 @@[m [mAvoid fabricated claims and unsupported numbers.`;[m
+       const topic = String(parsed.topic || requestedTopic || '').trim();[m
+ [m
+       if (!topic) {[m
+         throw new Error('AI strategy response missing topic');[m
+       }[m
+[32m+[m[32m      if (!this.isMysteryRelatedTopic(topic)) {[m
+[32m+[m[32m        throw new Error(`AI selected a topic outside Noir Trace's mystery category: ${topic}`);[m
+[32m+[m[32m      }[m
+ [m
+       const contentType = this.normalizeContentType(parsed.contentType, topic);[m
+       const keywords = Array.isArray(parsed.keywords) && parsed.keywords.length > 0[m
+         ? parsed.keywords.map(keyword => String(keyword).trim()).filter(Boolean)[m
+         : this.extractKeywords(topic);[m
+[36m@@ -496,16 +503,12 @@[m [mAvoid fabricated claims and unsupported numbers.`;[m
+       }[m
+       return JSON.parse(match[0]);[m
+     }[m
+   }[m
+ [m
+[31m-  normalizeContentType(contentType, topic) {[m
+[31m-    const allowed = new Set(['Tutorial', 'Explainer', 'List', 'Review', 'Story', 'News']);[m
+[31m-    const normalized = String(contentType || '').trim();[m
+[31m-    const titleCased = normalized.charAt(0).toUpperCase() + normalized.slice(1).toLowerCase();[m
+[31m-[m
+[31m-    return allowed.has(titleCased) ? titleCased : this.selectContentType(topic);[m
+[32m+[m[32m  normalizeContentType(_contentType, _topic) {[m
+[32m+[m[32m    return 'Story';[m
+   }[m
+   selectOptimalTopic() {[m
+     // Use scoring algorithm to select best topic[m
+     const recentTopics = this.getRecentTopics();[m
+ [m
+[36m@@ -517,11 +520,11 @@[m [mAvoid fabricated claims and unsupported numbers.`;[m
+       }))[m
+       .sort((a, b) => b.finalScore - a.finalScore);[m
+ [m
+     // Single keywords scraped from trending titles ("crown", "official") make[m
+     // meaningless video topics — only use a trend that reads like a real subject.[m
+[31m-    const readable = scoredTopics.find(t => t.topic.trim().includes(' ') && t.topic.trim().length >= 8);[m
+[32m+[m[32m    const readable = scoredTopics.find(t => t.topic.trim().includes(' ') && t.topic.trim().length >= 8 && this.isMysteryRelatedTopic(t.topic));[m
+     if (readable) {[m
+       return readable;[m
+     }[m
+ [m
+     const fallbackTopics = this.getEvergreenFallbackTopics();[m
+[36m@@ -530,39 +533,41 @@[m [mAvoid fabricated claims and unsupported numbers.`;[m
+     return { topic: pick, score: 1 };[m
+   }[m
+ [m
+   getEvergreenFallbackTopics() {[m
+     return [[m
+[31m-      'Time Management Strategies That Actually Work',[m
+[31m-      'Beginner Mistakes to Avoid When Learning a New Skill',[m
+[31m-      'How to Start a Side Project With Zero Budget',[m
+[31m-      'Simple Habits That Improve Focus and Productivity',[m
+[31m-      'How to Learn Anything Faster Using Proven Study Techniques',[m
+[31m-      'Practical Ways to Save Money Every Month',[m
+[31m-      'How Artificial Intelligence Is Changing Everyday Life',[m
+[31m-      'The Science of Building Habits That Stick',[m
+[31m-      'How to Give a Presentation People Actually Remember',[m
+[31m-      'Getting Started With Investing: A Beginner Roadmap',[m
+[31m-      'Digital Minimalism: Reclaiming Your Attention',[m
+[31m-      'How to Negotiate Anything: Tactics That Work',[m
+[31m-      'The Psychology of Procrastination and How to Beat It',[m
+[31m-      'Remote Work Productivity: Setting Up for Success',[m
+[31m-      'How to Read More Books Without Finding Extra Time'[m
+[32m+[m[32m      'The Disappearance of Amelia Earhart: The Evidence and the Unanswered Questions',[m
+[32m+[m[32m      'The Mary Celeste: What the Historical Record Actually Shows',[m
+[32m+[m[32m      'The D.B. Cooper Hijacking: A Timeline of the Known Evidence',[m
+[32m+[m[32m      'The Sodder Children Disappearance: Conflicting Accounts and Open Questions',[m
+[32m+[m[32m      'The Flannan Isles Lighthouse Keepers: The Disappearance Revisited',[m
+[32m+[m[32m      'The Yuba County Five: The Timeline and the Unresolved Questions',[m
+[32m+[m[32m      'The Hinterkaifeck Murders: The Evidence and the Unknown Intruder',[m
+[32m+[m[32m      'The Springfield Three: A Disappearance With No Clear Answers',[m
+[32m+[m[32m      'The Somerton Man: The Identity Mystery and the Evidence',[m
+[32m+[m[32m      'The Disappearance of Maura Murray: A Timeline of Verified Facts',[m
+[32m+[m[32m      'The Dyatlov Pass Incident: Evidence, Theories, and What Remains Unclear',[m
+[32m+[m[32m      'The Lost Colony of Roanoke: The Historical Evidence and Competing Theories',[m
+[32m+[m[32m      'The Disappearance of Flight MH370: The Search and the Remaining Questions',[m
+[32m+[m[32m      'The Isdal Woman: The Unidentified Person and the Unanswered Questions',[m
+[32m+[m[32m      'The Beaumont Children Disappearance: The Timeline and the Evidence'[m
+     ];[m
+   }[m
+ [m
+[32m+[m[32m  isMysteryRelatedTopic(topic) {[m
+[32m+[m[32m    return /mystery|mysterious|unsolved|unexplained|disappear|missing|cold case|horror|scary|creepy|encounter|haunt|ghost|strange|unidentified|murder|case|hijack|lost colony|incident|vanish|case file|true crime|paranormal|cryptic|unknown|amelia|earhart|mary celeste|d\.?b\.? cooper|sodder|flannan|yuba|hinterkaifeck|springfield three|somerton|maura murray|dyatlov|roanoke|mh370|isdal|beaumont|black dahlia|zodiac|jack the ripper|jonbenet|westall|mothman|enfield|bermuda|oak island|asha degree|keddie|setagaya|boy in the box/i.test(String(topic || ''));[m
+[32m+[m[32m  }[m
+[32m+[m
+   async generateAngle(topic) {[m
+     // Generate unique angle for the topic[m
+     const angles = [[m
+[31m-      `The Ultimate Guide to ${topic}`,[m
+[31m-      `${topic}: What Nobody Is Telling You`,[m
+[31m-      `How ${topic} Will Change Everything in ${new Date().getFullYear()}`,[m
+[31m-      `The Hidden Truth About ${topic}`,[m
+[31m-      `${topic} Explained in 5 Minutes`,[m
+[31m-      `Why ${topic} Is More Important Than You Think`,[m
+[31m-      `${topic}: Expert Secrets Revealed`,[m
+[31m-      `The Complete ${topic} Tutorial for Beginners`[m
+[32m+[m[32m      `The timeline, evidence, and unanswered questions behind ${topic}`,[m
+[32m+[m[32m      `${topic}: separating documented facts from speculation`,[m
+[32m+[m[32m      `The overlooked details in the ${topic} case`,[m
+[32m+[m[32m      `${topic}: what the available evidence can—and cannot—tell us`,[m
+[32m+[m[32m      `Reconstructing the events surrounding ${topic}`,[m
+[32m+[m[32m      `${topic}: conflicting accounts and the questions that remain`[m
+     ];[m
+ [m
+     return angles[Math.floor(Math.random() * angles.length)];[m
+   }[m
+ [m
+[36m@@ -597,29 +602,12 @@[m [mAvoid fabricated claims and unsupported numbers.`;[m
+     }[m
+ [m
+     return 'entertainment';[m
+   }[m
+ [m
+[31m-  selectContentType(topic) {[m
+[31m-    const types = [[m
+[31m-      { type: 'Tutorial', suitableFor: ['how to', 'guide', 'learn'] },[m
+[31m-      { type: 'List', suitableFor: ['best', 'top', 'worst'] },[m
+[31m-      { type: 'Review', suitableFor: ['review', 'vs', 'comparison'] },[m
+[31m-      { type: 'Explainer', suitableFor: ['what is', 'why', 'explained'] },[m
+[31m-      { type: 'News', suitableFor: ['breaking', 'latest', 'new'] },[m
+[31m-      { type: 'Story', suitableFor: ['story', 'journey', 'experience'] }[m
+[31m-    ];[m
+[31m-[m
+[31m-    const topicLower = topic.toLowerCase();[m
+[31m-    [m
+[31m-    for (const contentType of types) {[m
+[31m-      if (contentType.suitableFor.some(keyword => topicLower.includes(keyword))) {[m
+[31m-        return contentType.type;[m
+[31m-      }[m
+[31m-    }[m
+[31m-[m
+[31m-    return 'Explainer';[m
+[32m+[m[32m  selectContentType(_topic) {[m
+[32m+[m[32m    return 'Story';[m
+   }[m
+ [m
+   predictViews(topic) {[m
+     // Simplified view prediction based on topic score[m
+     const topicData = this.trendingTopics.find(t => t.topic === topic);[m

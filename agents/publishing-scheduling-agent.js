@@ -122,7 +122,7 @@ class PublishingSchedulingAgent {
         }
       }
       if (this.db.getProductionBundle) {
-        productionBundle = await this.db.getProductionBundle(contentId);
+        const candidateSchedule = this.publishQueue.find(entry => entry.productionId === contentId || entry.id === contentId) || (this.db.getLatestScheduleEntry ? await this.db.getLatestScheduleEntry(contentId) : null); const shortId = candidateSchedule?.metadata?.shortClipId; if (shortId || candidateSchedule?.metadata?.contentType === "short") { const clip = shortId && this.db.getShortClip ? await this.db.getShortClip(shortId) : null; if (!clip || !clip.approvedAt || clip.inheritedEvidence?.ready !== true || clip.productionId !== candidateSchedule.metadata.sourceProductionId || clip.id !== candidateSchedule.productionId || clip.scheduleId !== candidateSchedule.id || clip.outputPath !== candidateSchedule.metadata?.video?.path || !["scheduled","uploading","uploaded","reconciliation_required","failed","published"].includes(clip.status)) { const error = new Error("Publishing requires an explicitly approved Short with matching source evidence and schedule"); error.status = 409; error.code = "SHORT_APPROVAL_REQUIRED"; throw error; } productionBundle = await this.db.getProductionBundle(clip.productionId); if (productionBundle && (productionBundle.scenes || []).some(scene => scene.status !== "ready" || !["current","intentional_silence"].includes(scene.narrationStatus) || (scene.assetOrigin === "uploaded" && !scene.rightsConfirmed))) { const error = new Error("Short publishing blocked because source scene evidence is no longer current"); error.status = 409; error.code = "PROVENANCE_BLOCKED"; throw error; } } else { productionBundle = await this.db.getProductionBundle(contentId); }
         if (!productionBundle || productionBundle.review_status !== 'approved') {
           const error = new Error('Publishing is blocked until this video has been manually approved in the review dashboard');
           error.status = 409;
@@ -221,8 +221,6 @@ class PublishingSchedulingAgent {
     // Prepare video metadata
     // Noir Trace uploads remain Private; public release requires a separate deliberate workflow.
     const requestedPrivacy = 'private';
-    const scheduledFor = new Date(scheduleEntry.publishTime);
-    const futureSchedule = !options.publishNow && Number.isFinite(scheduledFor.getTime()) && scheduledFor.getTime() > Date.now() + 60000;
     const videoMetadata = {
       snippet: {
         title: safeMetadata.title,
@@ -233,12 +231,12 @@ class PublishingSchedulingAgent {
         defaultAudioLanguage: safeMetadata.defaultAudioLanguage
       },
       status: {
-        privacyStatus: futureSchedule ? 'private' : requestedPrivacy,
+		privacyStatus: requestedPrivacy,
         selfDeclaredMadeForKids: false,
         containsSyntheticMedia: metadata.containsSyntheticMedia === true
       }
     };
-    if (futureSchedule) videoMetadata.status.publishAt = scheduleEntry.publishTime;
+    
     
     // Resolve the file before marking the network upload as attempted.
     const videoStream = await this.getVideoStream(metadata.video.path);
@@ -745,3 +743,4 @@ class PublishingSchedulingAgent {
 }
 
 module.exports = { PublishingSchedulingAgent };
+

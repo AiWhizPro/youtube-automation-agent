@@ -1,4 +1,5 @@
 const path = require('path');
+const { getStorageConfig } = require('../utils/storage-config');
 const fs = require('fs').promises;
 const { Logger } = require('../utils/logger');
 const { AIVideoGenerator } = require('../utils/ai-video-generator');
@@ -7,6 +8,7 @@ const { probeMedia, getMediaDuration } = require('../utils/ffmpeg');
 
 class ProductionManagementAgent {
   constructor(db, credentials) {
+    this.storage = getStorageConfig();
     this.db = db;
     this.credentials = credentials;
     this.logger = new Logger('ProductionManagement');
@@ -34,7 +36,7 @@ class ProductionManagementAgent {
     ];
 
     for (const dir of dirs) {
-      await fs.mkdir(path.join(__dirname, '..', dir), { recursive: true });
+      const parts = dir.split('/'); const root = parts.shift() === 'temp' ? this.storage.tempRoot : this.storage.dataRoot; await fs.mkdir(path.join(root, ...parts), { recursive: true });
     }
   }
 
@@ -135,7 +137,7 @@ class ProductionManagementAgent {
   }
 
   async processScript(script) {
-    const scriptPath = path.join(__dirname, '..', 'data', 'scripts', `${Date.now()}_script.json`);
+    const scriptPath = path.join(this.storage.dataRoot, 'scripts', `${Date.now()}_script.json`);
     
     // Create formatted script for TTS
     const ttsScript = this.formatScriptForTTS(script);
@@ -223,7 +225,7 @@ class ProductionManagementAgent {
     // The ThumbnailDesignerAgent has already created the selected Noir Trace thumbnail.
     // Preserve that exact asset instead of replacing it with a second, unrelated generation.
     if (thumbnail?.path && await fs.access(thumbnail.path).then(() => true).catch(() => false)) {
-      const productionThumbnailPath = path.join(__dirname, '..', 'data', 'assets', `thumbnail_${Date.now()}.jpg`);
+      const productionThumbnailPath = path.join(this.storage.dataRoot, 'assets', `thumbnail_${Date.now()}.jpg`);
       const originalBuffer = await fs.readFile(thumbnail.path);
       await fs.mkdir(path.dirname(productionThumbnailPath), { recursive: true });
       await fs.writeFile(productionThumbnailPath, originalBuffer);
@@ -258,7 +260,7 @@ class ProductionManagementAgent {
 
     // Fallback to original processing
     const productionThumbnailPath = path.join(
-      __dirname, '..', 'data', 'assets',
+      this.storage.dataRoot, 'assets',
       `thumbnail_${Date.now()}.jpg`
     );
 
@@ -450,7 +452,7 @@ class ProductionManagementAgent {
     this.logger.info('Generating AI audio narration...');
     
     try {
-      const audioPath = path.join(__dirname, '..', 'data', 'audio', `${productionData.id}_narration.mp3`);
+      const audioPath = path.join(this.storage.dataRoot, 'audio', `${productionData.id}_narration.mp3`);
       
       // Read the TTS script
       const ttsText = await fs.readFile(productionData.assets.script.ttsPath, 'utf8');
@@ -488,7 +490,7 @@ class ProductionManagementAgent {
   async generateCaptions(productionData) {
     this.logger.info('Generating captions...');
     
-    const captionsPath = path.join(__dirname, '..', 'data', 'captions', `${productionData.id}_captions.srt`);
+    const captionsPath = path.join(this.storage.dataRoot, 'captions', `${productionData.id}_captions.srt`);
     
     // Generate SRT captions based on script timing
     const captions = await this.createSRTCaptions(productionData);
@@ -598,15 +600,31 @@ class ProductionManagementAgent {
     this.logger.info('Assembling final AI-generated video...');
     
     try {
-      const finalVideoPath = path.join(__dirname, '..', 'data', 'videos', `${productionData.id}_final.mp4`);
-      const narrationReady = await this.aiVideoGenerator.isUsableAudioFile(productionData.assets.audio?.path);
-      if (!narrationReady && productionData.assets.audio?.intentionalSilence !== true) {
-        this.logger.warn('Final assembly is blocked until narration succeeds or the operator explicitly confirms an intentional silent video.');
-        return await this.simulateVideoAssembly(productionData, 'Narration is missing');
+      const finalVideoPath = path.join(
+        __dirname,
+        '..',
+        'data',
+        'videos',
+        `${productionData.id}_final.mp4`
+      );
+
+      const narrationReady = await this.aiVideoGenerator.isUsableAudioFile(
+        productionData.assets?.audio?.path
+      );
+
+      if (
+        !narrationReady &&
+        productionData.assets?.audio?.intentionalSilence !== true
+      ) {
+        const error = new Error(
+          'Final assembly blocked: narration audio is missing or invalid.'
+        );
+        error.code = 'NARRATION_REQUIRED';
+        throw error;
       }
 
       // Use AI Video Generator to create the final video
-      const producedPath = await this.aiVideoGenerator.generateVideo(
+        const producedPath = await this.aiVideoGenerator.generateVideo(
         productionData.script,
         productionData.assets.video.visualAssets || [],
         productionData.assets.audio.path,
@@ -620,9 +638,12 @@ class ProductionManagementAgent {
 
       // The generator falls back to a placeholder .info file when it cannot render
       if (!producedPath || path.extname(producedPath).toLowerCase() !== '.mp4') {
-        return await this.simulateVideoAssembly(productionData);
-      }
-
+	    const error = new Error(
+          'Final assembly failed: generator did not produce a valid MP4 path.'
+         );
+         error.code = 'VIDEO_OUTPUT_INVALID';
+          throw error;
+	    }
       // Get file stats
       
 // Verify the actual rendered MP4 before accepting it.
@@ -699,9 +720,26 @@ this.logger.info(
       this.logger.info('AI video assembly complete');
       return finalVideoPath;
     } catch (error) {
-      this.logger.error('AI video assembly failed:', error);
-      // Fallback to simulation
-      return await this.simulateVideoAssembly(productionData);
+      this.logger.error(
+       `Video assembly failed for ${productionData.id}: ${error.message}`,
+       error
+     );
+
+     productionData.assets.finalVideo = {
+       path: null,
+       fileSize: 0,
+       duration: 0,
+       simulated: false,
+       validation: {
+         verified: false,
+         hasVideo: false,
+         hasAudio: false
+       },
+       error: error.message,
+       errorCode: error.code || 'VIDEO_ASSEMBLY_FAILED'
+     };
+
+     throw error;
     }
   }
 
@@ -767,7 +805,7 @@ this.logger.info(
 
   // Fallback simulation methods
   async simulateAudioGeneration(productionData, failure = null) {
-    const audioPath = path.join(__dirname, '..', 'data', 'audio', `${productionData.id}_narration.mp3`);
+    const audioPath = path.join(this.storage.dataRoot, 'audio', `${productionData.id}_narration.mp3`);
     
     await fs.writeFile(audioPath + '.info', JSON.stringify({
       message: 'AI TTS audio would be generated here',
@@ -793,7 +831,7 @@ this.logger.info(
   }
 
   async simulateVideoAssembly(productionData, reason = null) {
-    const finalVideoPath = path.join(__dirname, '..', 'data', 'videos', `${productionData.id}_final.mp4`);
+    const finalVideoPath = path.join(this.storage.dataRoot, 'videos', `${productionData.id}_final.mp4`);
     
     const assemblyInstructions = {
       message: 'AI video would be assembled here',

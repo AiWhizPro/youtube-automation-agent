@@ -7,7 +7,7 @@ class DailyAutomation {
     this.db = database;
     this.logger = new Logger('DailyAutomation');
     this.scheduledTasks = new Map();
-    this.isEnabled = true;
+    this.isEnabled = false;
     this.healthCheckInterval = null;
     this.lastHealthCheck = null;
     this.generateContent = options.generateContent || null;
