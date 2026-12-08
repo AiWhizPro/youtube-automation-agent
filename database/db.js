@@ -641,10 +641,25 @@ class Database {
     await this.ensureColumns('channel_strategies', {
       primary_kpi: "TEXT DEFAULT 'views'",
       target_value: 'REAL',
-      target_window_days: 'INTEGER DEFAULT 28',
+      target_window_days: 'INTEGER DEFAULT 50',
+      long_form_watch_hours_target: 'INTEGER',
+      shorts_views_target: 'INTEGER',
+      campaign_start_date: 'TEXT',
       monthly_budget: 'REAL',
       outcome_currency: "TEXT DEFAULT 'USD'"
     });
+    await this.executeQuery(
+      `UPDATE channel_strategies
+       SET primary_kpi = 'watch_hours', target_value = NULL, target_window_days = 50,
+           long_form_watch_hours_target = 4000, shorts_views_target = 10000000,
+           campaign_start_date = COALESCE(campaign_start_date, ?)
+       WHERE id = 'default' AND (
+         campaign_start_date IS NULL OR target_value IS NOT NULL OR target_window_days IS NOT 50
+         OR primary_kpi IS NOT 'watch_hours' OR long_form_watch_hours_target IS NOT 4000
+         OR shorts_views_target IS NOT 10000000
+       )`,
+      [this.channelCampaignDate()]
+    );
     await this.ensureColumns('discoverability_audits', {
       error_code: 'TEXT'
     });
@@ -1290,7 +1305,11 @@ class Database {
 
   async replaceShortClips(productionId, clips = []) {
     await this.executeQuery('DELETE FROM shorts_clips WHERE production_id = ?', [productionId]);
-    for (const [position, clip] of clips.entries()) {
+    return this.appendShortClips(productionId, clips.map((clip, position) => ({ ...clip, position })));
+  }
+
+  async appendShortClips(productionId, clips) {
+    for (const clip of clips) {
       const id = clip.id || this.generateId('short');
       await this.executeQuery(
         `INSERT INTO shorts_clips (
@@ -1300,7 +1319,7 @@ class Database {
           schedule_id, youtube_id, youtube_url, error
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          id, productionId, position, clip.title, clip.description || '', JSON.stringify(clip.tags || []),
+          id, productionId, clip.position, clip.title, clip.description || '', JSON.stringify(clip.tags || []),
           JSON.stringify(clip.sourceSceneIds || []), Number(clip.startSeconds || 0), Number(clip.duration || 30),
           clip.layout || 'blur', clip.rationale || null, clip.status || 'proposed', clip.outputPath || null,
           clip.captionsPath || null, clip.publishTime || null, clip.privacyStatus || 'private',
@@ -1632,15 +1651,21 @@ class Database {
     return row ? this.deserializeChannelStrategy(row) : null;
   }
 
+  channelCampaignDate() {
+    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(new Date());
+  }
+
   async saveChannelStrategy(strategy) {
     const current = await this.getChannelStrategy() || {};
     await this.executeQuery(
       `INSERT INTO channel_strategies (
         id, objective, audience, value_proposition, content_pillars, cadence_per_week,
         videos_per_run, default_format, default_length, success_metric, primary_kpi,
-        target_value, target_window_days, monthly_budget, outcome_currency, constraints,
+        target_value, target_window_days, long_form_watch_hours_target, shorts_views_target,
+        campaign_start_date, monthly_budget, outcome_currency, constraints,
         status, created_at, updated_at
-      ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), datetime('now'))
+      ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'watch_hours', NULL, 50, 4000, 10000000,
+        ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), datetime('now'))
       ON CONFLICT(id) DO UPDATE SET
         objective = excluded.objective, audience = excluded.audience,
         value_proposition = excluded.value_proposition, content_pillars = excluded.content_pillars,
@@ -1648,6 +1673,9 @@ class Database {
         default_format = excluded.default_format, default_length = excluded.default_length,
         success_metric = excluded.success_metric, primary_kpi = excluded.primary_kpi,
         target_value = excluded.target_value, target_window_days = excluded.target_window_days,
+        long_form_watch_hours_target = excluded.long_form_watch_hours_target,
+        shorts_views_target = excluded.shorts_views_target,
+        campaign_start_date = COALESCE(channel_strategies.campaign_start_date, excluded.campaign_start_date),
         monthly_budget = excluded.monthly_budget, outcome_currency = excluded.outcome_currency,
         constraints = excluded.constraints,
         status = excluded.status, updated_at = datetime('now')`,
@@ -1661,9 +1689,7 @@ class Database {
         strategy.defaultFormat ?? current.default_format ?? 'explainer',
         strategy.defaultLength ?? current.default_length ?? 'medium',
         strategy.successMetric ?? current.success_metric ?? '',
-        strategy.primaryKpi ?? current.primary_kpi ?? 'views',
-        strategy.targetValue ?? current.target_value ?? null,
-        strategy.targetWindowDays ?? current.target_window_days ?? 28,
+        this.channelCampaignDate(),
         strategy.monthlyBudget ?? current.monthly_budget ?? null,
         strategy.outcomeCurrency ?? current.outcome_currency ?? 'USD',
         strategy.constraints ?? current.constraints ?? '',
@@ -1681,12 +1707,12 @@ class Database {
     };
   }
 
-  async createOperatorRun(strategyId = 'default') {
+  async createOperatorRun(strategyId = 'default', research = {}) {
     const id = this.generateId('operator');
     await this.executeQuery(
       `INSERT INTO operator_runs (id, strategy_id, research, plan, generated_jobs, summary)
-       VALUES (?, ?, '{}', '[]', '[]', '{}')`,
-      [id, strategyId]
+       VALUES (?, ?, ?, '[]', '[]', '{}')`,
+      [id, strategyId, JSON.stringify(research)]
     );
     return this.getOperatorRun(id);
   }

@@ -376,7 +376,7 @@ Do not invent trend data, statistics, sources, URLs, or factual claims. Use only
       .filter(topic => topic.includes(' ') && topic.length >= 8 && !recent.has(topic.toLowerCase()));
     const pillars = channelStrategy.contentPillars || [];
     const mysterySignals = readableSignals.filter(topic => this.isMysteryRelatedTopic(topic));
-    const candidates = [...mysterySignals, ...this.getEvergreenFallbackTopics()]
+    const candidates = [...new Set([...mysterySignals, ...this.getEvergreenFallbackTopics()])]
       .filter(topic => !recent.has(String(topic).toLowerCase()));
 
     return candidates.slice(0, targetCount).map((topic, index) => ({

@@ -380,6 +380,7 @@ class SystemTest {
     const { ContentStrategyAgent } = require('./agents/content-strategy-agent');
     const { AutonomousChannelOperator } = require('./utils/autonomous-channel-operator');
     const db = new Database();
+    db.dbPath = ':memory:';
     await db.initialize();
     const previousStrategy = await db.getChannelStrategy();
     let run;
@@ -416,12 +417,12 @@ class SystemTest {
       const strategyAgent = new ContentStrategyAgent(db, {});
       strategyAgent.analyzeTrends = async function() {
         this.trendingTopics = [{
-          topic: 'The Springfield Three disappearance',
+          topic: 'The Voynich Manuscript: An Unsolved Historical Mystery',
           score: 8,
           sources: ['trending'],
           evidence: [{
-            url: 'https://example.com/test-research/springfield-three',
-            title: 'The Springfield Three Disappearance',
+            url: 'https://example.com/test-research/voynich-manuscript',
+            title: 'The Voynich Manuscript: An Unsolved Historical Mystery',
             publisher: 'Mock Research Source',
             sourceType: 'test'
           }]
@@ -435,7 +436,7 @@ class SystemTest {
         !planned.research.sources.includes('YouTube most-popular videos') ||
         planned.research.sourceCatalog.length !== 1 ||
         planned.plan[0].sourceUrls.length !== 1 ||
-        planned.plan[0].sourceUrls[0] !== 'https://example.com/test-research/springfield-three' ||
+        planned.plan[0].sourceUrls[0] !== 'https://example.com/test-research/voynich-manuscript' ||
         planned.plan.some(item => item.format !== 'story' || item.length !== 'medium')
       ) {
          throw new Error('Strategy did not produce a Noir Trace story plan with the expected research evidence');
@@ -1862,7 +1863,15 @@ class SystemTest {
       const designerPath = path.join(dir, 'designer.jpg');
       await sharp({ create: { width: 64, height: 36, channels: 3, background: { r: 20, g: 40, b: 200 } } })
         .jpeg().toFile(designerPath);
-      const agent = Object.create(ProductionManagementAgent.prototype);
+      const originalDataRoot = process.env.NOIR_TRACE_DATA_ROOT;
+      let agent;
+      try {
+        process.env.NOIR_TRACE_DATA_ROOT = dir;
+        agent = new ProductionManagementAgent(db, {});
+      } finally {
+        if (originalDataRoot === undefined) delete process.env.NOIR_TRACE_DATA_ROOT;
+        else process.env.NOIR_TRACE_DATA_ROOT = originalDataRoot;
+      }
       agent.logger = this.logger;
       agent.aiVideoGenerator = {
         generateThumbnail: async () => ({
@@ -3037,7 +3046,50 @@ class SystemTest {
     this.logger.info('Slideshow duration selection test completed successfully');
   }
 
-  async testEvergreenTopics() { const assert = require("assert").strict; const { ContentStrategyAgent } = require("./agents/content-strategy-agent"); const agent = new ContentStrategyAgent(null, {}); agent.historicalPerformance = []; const evergreen = agent.getEvergreenFallbackTopics(); assert.ok(Array.isArray(evergreen) && evergreen.length > 0, "Evergreen fallback catalog is empty"); for (const topic of evergreen) { assert.ok(topic.includes(" ") && topic.length >= 8, "Invalid evergreen topic: " + topic); assert.ok(agent.isMysteryRelatedTopic(topic), "Evergreen topic violates Noir Trace requirements: " + topic); } agent.trendingTopics = [{ topic: "crown", score: 5 }, { topic: "official", score: 3 }]; const fallback = agent.selectOptimalTopic(); assert.ok(evergreen.includes(fallback.topic), "Single scraped keywords did not trigger an evergreen fallback"); const validTopics = ["The unsolved Dyatlov Pass mystery", "A documented horror mystery", "An unsolved true crime investigation", "A missing person mystery", "An unexplained disappearance", "A documented historical mystery", "An unsolved internet mystery", "A digital mystery investigation", "An evidence-based cold case investigation"]; for (const topic of validTopics) { assert.ok(agent.isMysteryRelatedTopic(topic), "Valid Noir Trace topic was rejected: " + topic); } const invalidTopics = ["artificial intelligence explained", "Node automation tutorial", "Best smartphones of the year", "Healthy cooking recipes", "Celebrity fashion trends", "Stock market investment tips"]; for (const topic of invalidTopics) { assert.equal(agent.isMysteryRelatedTopic(topic), false, "Unrelated topic was accepted: " + topic); agent.trendingTopics = [{ topic, score: 100 }]; assert.ok(evergreen.includes(agent.selectOptimalTopic().topic), "Unrelated trend did not trigger evergreen fallback: " + topic); } const mystery = "The unsolved Dyatlov Pass mystery"; agent.trendingTopics = [{ topic: mystery, score: 5 }]; assert.equal(agent.selectOptimalTopic().topic, mystery, "Valid mystery trend was not selected"); agent.trendingTopics = [{ topic: "artificial intelligence explained", score: 100 }, { topic: mystery, score: 5 }, { topic: "crown", score: 200 }]; assert.equal(agent.selectOptimalTopic().topic, mystery, "Unrelated higher-scoring trend displaced a valid mystery topic"); this.logger.info("Evergreen template topics test completed successfully"); }
+  async testEvergreenTopics() {
+    const assert = require('assert').strict;
+    const { ContentStrategyAgent } = require('./agents/content-strategy-agent');
+    const agent = new ContentStrategyAgent(null, {});
+    agent.historicalPerformance = [];
+    const evergreen = agent.getEvergreenFallbackTopics();
+    assert.ok(Array.isArray(evergreen) && evergreen.length > 0, 'Evergreen fallback catalog is empty');
+    for (const topic of evergreen) {
+      assert.ok(topic.includes(' ') && topic.length >= 8, 'Invalid evergreen topic: ' + topic);
+      assert.ok(agent.isMysteryRelatedTopic(topic), 'Evergreen topic violates Noir Trace requirements: ' + topic);
+    }
+
+    const mystery = 'The Unexplained Hessdalen Lights';
+    const fiction = 'Fictional Horror Story: The Midnight Transmission';
+    for (const topic of [mystery, fiction]) {
+      assert.ok(agent.isMysteryRelatedTopic(topic), 'Approved Noir Trace topic was rejected: ' + topic);
+    }
+
+    const excludedTopics = [
+      'The unsolved Dyatlov Pass mystery',
+      'The Springfield Three disappearance',
+      'A missing person mystery',
+      'artificial intelligence explained',
+      'Node automation tutorial',
+      'Best smartphones of the year',
+      'Healthy cooking recipes',
+      'Celebrity fashion trends',
+      'Stock market investment tips',
+      'crown',
+      'official'
+    ];
+    for (const topic of excludedTopics) {
+      assert.equal(agent.isMysteryRelatedTopic(topic), false, 'Excluded topic was accepted: ' + topic);
+      agent.trendingTopics = [{ topic, score: 100 }];
+      assert.ok(evergreen.includes(agent.selectOptimalTopic().topic), 'Excluded trend did not trigger evergreen fallback: ' + topic);
+    }
+    agent.trendingTopics = [
+      { topic: 'artificial intelligence explained', score: 100 },
+      { topic: mystery, score: 5 },
+      { topic: 'crown', score: 200 }
+    ];
+    assert.equal(agent.selectOptimalTopic().topic, mystery, 'Excluded trends displaced an approved mystery');
+    this.logger.info('Evergreen template topics test completed successfully');
+  }
 
   async testWalkthroughModule() {
     const { SetupWalkthrough, AI_PROVIDER_GUIDE, VIDEO_PROVIDER_GUIDE } = require('./walkthrough');

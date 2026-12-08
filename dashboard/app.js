@@ -143,6 +143,7 @@ function renderDashboard() {
   renderEngagement(ui.state.engagement || {});
   renderActivation(state.activation);
   renderReadiness(state.readiness);
+  renderCampaignProgress(state.channelStrategy, state.campaign);
   renderOperator(state.channelStrategy, state.operatorRuns || [], { ...state.system, readiness: state.readiness });
   populateSettings(state.profile, state.settings, state.system.videoProviders || []);
 }
@@ -725,6 +726,28 @@ function renderActivation(activation = {}) {
   }
 }
 
+function renderCampaignProgress(strategy, campaign) {
+  const output = $('#channel-campaign-progress');
+  if (!strategy?.campaign_start_date) {
+    output.textContent = 'The 50-day campaign starts when the channel strategy is saved.';
+    return;
+  }
+  const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+  const hoursTarget = number.format(strategy.long_form_watch_hours_target);
+  const shortsTarget = number.format(strategy.shorts_views_target);
+  const window = `${strategy.target_window_days} days`;
+  const dates = campaign?.endDate
+    ? ` (${campaign.startDate} to ${campaign.endDate}, Pacific time)`
+    : ` (starts ${strategy.campaign_start_date}, Pacific time)`;
+  const measured = campaign?.status === 'available';
+  const hours = measured ? `${number.format(campaign.watchHours)} / ${hoursTarget}` : hoursTarget;
+  const shorts = measured ? `${number.format(campaign.shortsViews)} / ${shortsTarget}` : shortsTarget;
+  const status = measured
+    ? `Latest reported day: ${campaign.reportedThrough}.`
+    : campaign?.status === 'waiting' ? 'Waiting for YouTube Analytics data.' : 'YouTube Analytics data is unavailable.';
+  output.textContent = `${hours} long-form watch hours · ${shorts} Shorts views · ${window}${dates}. ${status}`;
+}
+
 function renderOperator(strategy, runs, system) {
   const form = $('#strategy-form');
   const mapping = strategy ? {
@@ -732,14 +755,9 @@ function renderOperator(strategy, runs, system) {
     audience: strategy.audience,
     valueProposition: strategy.value_proposition,
     contentPillars: (strategy.contentPillars || []).join(', '),
-    cadencePerWeek: strategy.cadence_per_week,
-    videosPerRun: strategy.videos_per_run,
     defaultFormat: strategy.default_format,
     defaultLength: strategy.default_length,
     successMetric: strategy.success_metric,
-    primaryKpi: strategy.primary_kpi,
-    targetValue: strategy.target_value,
-    targetWindowDays: strategy.target_window_days,
     monthlyBudget: strategy.monthly_budget,
     outcomeCurrency: strategy.outcome_currency,
     constraints: strategy.constraints
@@ -755,6 +773,7 @@ function renderOperator(strategy, runs, system) {
   const active = run && ['queued', 'running', 'cancelling'].includes(run.status);
   const recoverable = run && ['failed', 'interrupted', 'completed_with_issues'].includes(run.status);
   $('#activate-operator-button').disabled = Boolean(system.setupRequired || active || system.readiness?.status === 'failed');
+  $('#approve-production-button').disabled = $('#activate-operator-button').disabled;
   $('#activate-operator-button').title = system.readiness?.status === 'failed' ? 'Resolve the production readiness failures first' : '';
   $('#activate-operator-button').textContent = strategy?.status === 'active' ? 'Run strategy now' : 'Activate & run now';
   $('#pause-operator-button').classList.toggle('hidden', strategy?.status !== 'active');
@@ -778,6 +797,7 @@ function renderOperator(strategy, runs, system) {
     <div class="run-summary-row"><span>Status</span><strong>${statusChip(run.status)}</strong></div>
     <div class="run-summary-row"><span>Research</span><strong>${escapeHTML(sources)}</strong></div>
     <div class="run-summary-row"><span>Produced</span><strong>${escapeHTML(run.summary?.generated || 0)} / ${escapeHTML(run.summary?.planned || run.plan?.length || 0)}</strong></div>
+    ${run.summary?.shorts ? `<div class="run-summary-row"><span>Shorts rendered</span><strong>${escapeHTML(run.summary.shorts.rendered)}</strong></div>` : ''}
     <div class="run-summary-row"><span>Needs review</span><strong>${escapeHTML(run.summary?.needsReview || 0)}</strong></div>
     ${run.error ? `<p class="callout">${escapeHTML(run.error)}</p>` : ''}
   </div>`;
@@ -1721,13 +1741,11 @@ $('#automation-toggle').addEventListener('click', async () => {
 function strategyFormData(status = ui.state?.channelStrategy?.status || 'draft') {
   const form = $('#strategy-form');
   const values = Object.fromEntries(new FormData(form));
+  delete values.extraLong;
+  delete values.extraShorts;
   return {
     ...values,
     contentPillars: values.contentPillars.split(',').map(value => value.trim()).filter(Boolean),
-    cadencePerWeek: Number(values.cadencePerWeek),
-    videosPerRun: Number(values.videosPerRun),
-    targetValue: values.targetValue === '' ? null : Number(values.targetValue),
-    targetWindowDays: Number(values.targetWindowDays),
     monthlyBudget: values.monthlyBudget === '' ? null : Number(values.monthlyBudget),
     status
   };
@@ -1741,6 +1759,20 @@ $('#strategy-form').addEventListener('submit', async event => {
 $('#activate-operator-button').addEventListener('click', async () => {
   if (!$('#strategy-form').reportValidity()) return;
   await mutate('/api/operator/start', 'POST', strategyFormData('active'), 'Autonomous operator started.').catch(() => {});
+});
+
+$('#approve-production-button').addEventListener('click', async () => {
+  const form = $('#strategy-form');
+  if (!form.reportValidity()) return;
+  const values = new FormData(form);
+  const extraLong = Number(values.get('extraLong'));
+  const extraShorts = Number(values.get('extraShorts'));
+  if ((!extraLong && !extraShorts) ||
+      !confirm(`Approve up to ${extraLong} extra long-form videos and ${extraShorts} extra Shorts for this run?`)) return;
+  await mutate('/api/operator/start', 'POST', {
+    ...strategyFormData('active'),
+    productionApproval: { extraLong, extraShorts }
+  }, 'Extra production approved.').catch(() => {});
 });
 
 $('#pause-operator-button').addEventListener('click', async () => {

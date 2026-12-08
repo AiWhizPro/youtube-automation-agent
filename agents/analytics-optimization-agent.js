@@ -831,6 +831,61 @@ class AnalyticsOptimizationAgent {
     return value;
   }
 
+  getChannelCampaignProgress(strategy) {
+    const startDate = strategy.campaign_start_date;
+    const day = 86400000;
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(new Date());
+    const dateString = timestamp => new Date(timestamp).toISOString().slice(0, 10);
+    const endDate = dateString(Date.parse(startDate) + (strategy.target_window_days - 1) * day);
+    const yesterday = dateString(Date.parse(today) - day);
+    const requestedThrough = endDate < yesterday ? endDate : yesterday;
+    const period = { startDate, endDate };
+    if (requestedThrough < startDate) return Promise.resolve({ ...period, status: 'waiting' });
+    if (!this.youtubeAnalytics) return Promise.resolve({ ...period, status: 'unavailable' });
+
+    const key = `${startDate}/${requestedThrough}`;
+    if (this.channelCampaignCache?.key === key && Date.now() < this.channelCampaignCache.expiresAt) {
+      return this.channelCampaignCache.result;
+    }
+    const result = this.queryChannelCampaign(period, requestedThrough);
+    this.channelCampaignCache = { key, expiresAt: Date.now() + 15 * 60 * 1000, result };
+    return result;
+  }
+
+  async queryChannelCampaign(period, requestedThrough) {
+    try {
+      const { data } = await this.youtubeAnalytics.reports.query({
+        ids: 'channel==MINE',
+        startDate: period.startDate,
+        endDate: requestedThrough,
+        dimensions: 'day,creatorContentType',
+        metrics: 'views,estimatedMinutesWatched'
+      });
+      const headers = (data.columnHeaders || []).map(header => header.name);
+      const positions = ['day', 'creatorContentType', 'views', 'estimatedMinutesWatched']
+        .map(name => headers.indexOf(name));
+      if (!data.rows?.length) return { ...period, status: 'waiting' };
+      if (positions.includes(-1)) throw new Error('Campaign report is missing expected columns');
+      const [date, type, views, minutes] = positions;
+      let watchMinutes = 0;
+      let shortsViews = 0;
+      let reportedThrough = period.startDate;
+      for (const row of data.rows) {
+        if (row[type] === 'VIDEO_ON_DEMAND') watchMinutes += Number(row[minutes]);
+        if (row[type] === 'SHORTS') shortsViews += Number(row[views]);
+        if (row[date] > reportedThrough) reportedThrough = row[date];
+      }
+      if (!Number.isFinite(watchMinutes) || !Number.isFinite(shortsViews)) {
+        throw new Error('Campaign report contains invalid metric values');
+      }
+      return { ...period, status: 'available', reportedThrough, watchHours: watchMinutes / 60, shortsViews };
+    } catch (error) {
+      const { reason } = describeGoogleApiError(error, 'YouTube Analytics API');
+      this.logger.warn(`Channel campaign analytics unavailable: ${reason}`);
+      return { ...period, status: 'unavailable' };
+    }
+  }
+
   async getChannelRecentMetrics() {
     // YouTube Analytics lags about two days, so the 28-day window ends two days ago.
     const day = 24 * 60 * 60 * 1000;

@@ -1,0 +1,495 @@
+diff --git a/dashboard/app.js b/dashboard/app.js
+index d1ba94c..6d8a0d5 100644
+--- a/dashboard/app.js
++++ b/dashboard/app.js
+@@ -732,8 +732,6 @@ function renderOperator(strategy, runs, system) {
+     audience: strategy.audience,
+     valueProposition: strategy.value_proposition,
+     contentPillars: (strategy.contentPillars || []).join(', '),
+-    cadencePerWeek: strategy.cadence_per_week,
+-    videosPerRun: strategy.videos_per_run,
+     defaultFormat: strategy.default_format,
+     defaultLength: strategy.default_length,
+     successMetric: strategy.success_metric,
+@@ -755,6 +753,7 @@ function renderOperator(strategy, runs, system) {
+   const active = run && ['queued', 'running', 'cancelling'].includes(run.status);
+   const recoverable = run && ['failed', 'interrupted', 'completed_with_issues'].includes(run.status);
+   $('#activate-operator-button').disabled = Boolean(system.setupRequired || active || system.readiness?.status === 'failed');
++  $('#approve-production-button').disabled = $('#activate-operator-button').disabled;
+   $('#activate-operator-button').title = system.readiness?.status === 'failed' ? 'Resolve the production readiness failures first' : '';
+   $('#activate-operator-button').textContent = strategy?.status === 'active' ? 'Run strategy now' : 'Activate & run now';
+   $('#pause-operator-button').classList.toggle('hidden', strategy?.status !== 'active');
+@@ -778,6 +777,7 @@ function renderOperator(strategy, runs, system) {
+     <div class="run-summary-row"><span>Status</span><strong>${statusChip(run.status)}</strong></div>
+     <div class="run-summary-row"><span>Research</span><strong>${escapeHTML(sources)}</strong></div>
+     <div class="run-summary-row"><span>Produced</span><strong>${escapeHTML(run.summary?.generated || 0)} / ${escapeHTML(run.summary?.planned || run.plan?.length || 0)}</strong></div>
++    ${run.summary?.shorts ? `<div class="run-summary-row"><span>Shorts rendered</span><strong>${escapeHTML(run.summary.shorts.rendered)}</strong></div>` : ''}
+     <div class="run-summary-row"><span>Needs review</span><strong>${escapeHTML(run.summary?.needsReview || 0)}</strong></div>
+     ${run.error ? `<p class="callout">${escapeHTML(run.error)}</p>` : ''}
+   </div>`;
+@@ -1712,11 +1712,11 @@ $('#automation-toggle').addEventListener('click', async () => {
+ function strategyFormData(status = ui.state?.channelStrategy?.status || 'draft') {
+   const form = $('#strategy-form');
+   const values = Object.fromEntries(new FormData(form));
++  delete values.extraLong;
++  delete values.extraShorts;
+   return {
+     ...values,
+     contentPillars: values.contentPillars.split(',').map(value => value.trim()).filter(Boolean),
+-    cadencePerWeek: Number(values.cadencePerWeek),
+-    videosPerRun: Number(values.videosPerRun),
+     targetValue: values.targetValue === '' ? null : Number(values.targetValue),
+     targetWindowDays: Number(values.targetWindowDays),
+     monthlyBudget: values.monthlyBudget === '' ? null : Number(values.monthlyBudget),
+@@ -1734,6 +1734,20 @@ $('#activate-operator-button').addEventListener('click', async () => {
+   await mutate('/api/operator/start', 'POST', strategyFormData('active'), 'Autonomous operator started.').catch(() => {});
+ });
+ 
++$('#approve-production-button').addEventListener('click', async () => {
++  const form = $('#strategy-form');
++  if (!form.reportValidity()) return;
++  const values = new FormData(form);
++  const extraLong = Number(values.get('extraLong'));
++  const extraShorts = Number(values.get('extraShorts'));
++  if ((!extraLong && !extraShorts) ||
++      !confirm(`Approve up to ${extraLong} extra long-form videos and ${extraShorts} extra Shorts for this run?`)) return;
++  await mutate('/api/operator/start', 'POST', {
++    ...strategyFormData('active'),
++    productionApproval: { extraLong, extraShorts }
++  }, 'Extra production approved.').catch(() => {});
++});
++
+ $('#pause-operator-button').addEventListener('click', async () => {
+   await mutate('/api/operator/pause', 'POST', {}, 'Autonomous operator paused.').catch(() => {});
+ });
+diff --git a/dashboard/index.html b/dashboard/index.html
+index 2414846..052ab45 100644
+--- a/dashboard/index.html
++++ b/dashboard/index.html
+@@ -93,8 +93,9 @@
+               <label class="full-row"><span>Audience</span><textarea name="audience" rows="2" maxlength="500" placeholder="Owners and operators at 5–50 person service businesses" required></textarea></label>
+               <label class="full-row"><span>Value proposition</span><textarea name="valueProposition" rows="2" maxlength="1000" placeholder="Clear, tested advice viewers can apply this week"></textarea></label>
+               <label class="full-row"><span>Content pillars</span><input name="contentPillars" placeholder="AI workflows, automation playbooks, tool reviews" required><small>Separate 1–8 durable themes with commas.</small></label>
+-              <label><span>Videos per week</span><input name="cadencePerWeek" type="number" min="1" max="7" value="1"></label>
+-              <label><span>Videos per planning run</span><input name="videosPerRun" type="number" min="1" max="5" value="1"></label>
++              <p class="full-row">Default production per 24 hours is 2 long-form videos and 4 Shorts.</p>
++              <label><span>Extra long-form videos</span><input name="extraLong" type="number" min="0" max="3" value="0"></label>
++              <label><span>Extra Shorts</span><input name="extraShorts" type="number" min="0" max="6" value="0"></label>
+               <label><span>Default format</span><select name="defaultFormat"><option value="story" selected>Story</option></select></label>
+               <label><span>Default length</span><select name="defaultLength"><option value="short">Short · 2–4 min</option><option value="medium">Medium · 8–12 min</option><option value="long">Long · 15–20 min</option></select></label>
+               <label><span>Primary outcome</span><select name="primaryKpi"><option value="views">Views</option><option value="watch_hours">Watch hours</option><option value="subscribers">Net subscribers</option><option value="engagement">Engagement rate</option><option value="revenue">Estimated revenue</option></select></label>
+@@ -105,7 +106,7 @@
+               <label class="full-row"><span>Boundaries and constraints</span><textarea name="constraints" rows="3" maxlength="2000" placeholder="No hype, no unverified statistics, explain costs and tradeoffs."></textarea></label>
+             </div>
+             <p class="callout">The operator uses YouTube trend signals, configured competitors, and channel history. Publishing still obeys your quality, factual-review, rights, and approval gates.</p>
+-            <div class="form-actions"><button type="submit" class="button secondary">Save strategy</button><button id="activate-operator-button" type="button" class="button primary">Activate & run now</button><button id="pause-operator-button" type="button" class="button danger hidden">Pause operator</button></div>
++            <div class="form-actions"><button type="submit" class="button secondary">Save strategy</button><button id="activate-operator-button" type="button" class="button primary">Activate & run now</button><button id="approve-production-button" type="button" class="button secondary">Approve extra production</button><button id="pause-operator-button" type="button" class="button danger hidden">Pause operator</button></div>
+           </form>
+           <div class="operator-side">
+             <article class="panel">
+diff --git a/database/db.js b/database/db.js
+index 06f1b7b..e7845c2 100644
+--- a/database/db.js
++++ b/database/db.js
+@@ -1290,7 +1290,11 @@ class Database {
+ 
+   async replaceShortClips(productionId, clips = []) {
+     await this.executeQuery('DELETE FROM shorts_clips WHERE production_id = ?', [productionId]);
+-    for (const [position, clip] of clips.entries()) {
++    return this.appendShortClips(productionId, clips.map((clip, position) => ({ ...clip, position })));
++  }
++
++  async appendShortClips(productionId, clips) {
++    for (const clip of clips) {
+       const id = clip.id || this.generateId('short');
+       await this.executeQuery(
+         `INSERT INTO shorts_clips (
+@@ -1300,7 +1304,7 @@ class Database {
+           schedule_id, youtube_id, youtube_url, error
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         [
+-          id, productionId, position, clip.title, clip.description || '', JSON.stringify(clip.tags || []),
++          id, productionId, clip.position, clip.title, clip.description || '', JSON.stringify(clip.tags || []),
+           JSON.stringify(clip.sourceSceneIds || []), Number(clip.startSeconds || 0), Number(clip.duration || 30),
+           clip.layout || 'blur', clip.rationale || null, clip.status || 'proposed', clip.outputPath || null,
+           clip.captionsPath || null, clip.publishTime || null, clip.privacyStatus || 'private',
+@@ -1681,12 +1685,12 @@ class Database {
+     };
+   }
+ 
+-  async createOperatorRun(strategyId = 'default') {
++  async createOperatorRun(strategyId = 'default', research = {}) {
+     const id = this.generateId('operator');
+     await this.executeQuery(
+       `INSERT INTO operator_runs (id, strategy_id, research, plan, generated_jobs, summary)
+-       VALUES (?, ?, '{}', '[]', '[]', '{}')`,
+-      [id, strategyId]
++       VALUES (?, ?, ?, '[]', '[]', '{}')`,
++      [id, strategyId, JSON.stringify(research)]
+     );
+     return this.getOperatorRun(id);
+   }
+diff --git a/index.js b/index.js
+index f0f0a3a..5bb429b 100644
+--- a/index.js
++++ b/index.js
+@@ -83,6 +83,8 @@ class YouTubeAutomationAgent {
+         startGenerationJob: input => this.startGenerationJob(input),
+         resumeGenerationJob: (jobId, options) => this.resumeGenerationJob(jobId, options),
+         waitForGenerationJob: jobId => this.waitForGenerationJob(jobId),
++        countRecentLongForm: () => this.countRecentLongForm(),
++        renderBatchShorts: (jobs, limits, checkCancelled) => this.renderBatchShorts(jobs, limits, checkCancelled),
+         notify: notification => this.operator.notify(notification)
+       });
+       this.activation = new ActivationMetrics(this.db);
+@@ -655,7 +657,8 @@ class YouTubeAutomationAgent {
+     this.app.post('/api/content/:productionId/shorts/propose', protect, async (req, res) => {
+       try {
+         if (!this.shorts) return res.status(503).json({ error: 'Shorts repurposing requires completed setup' });
+-        const result = await this.shorts.propose(req.params.productionId, req.body || {});
++        const { count, replace } = req.body || {};
++        const result = await this.shorts.propose(req.params.productionId, { count, replace });
+         return res.json({ success: true, result });
+       } catch (error) {
+         return res.status(error.status || 400).json({ success: false, error: error.message, code: error.code });
+@@ -896,7 +899,8 @@ class YouTubeAutomationAgent {
+         const current = await this.db.getChannelStrategy() || {};
+         const strategy = this.validateChannelStrategy({ ...(req.body || {}), status: 'active' }, current);
+         const saved = await this.db.saveChannelStrategy(strategy);
+-        const run = await this.autonomous.start(saved);
++        const run = await this.startProductionBatch(saved, req.body?.productionApproval);
++        if (!run) return res.status(409).json({ success: false, error: 'The 24-hour long-form quota has been reached' });
+         return res.status(202).json({ success: true, result: run });
+       } catch (error) {
+         return res.status(error.status || 400).json({ success: false, error: error.message });
+@@ -1391,19 +1395,82 @@ class YouTubeAutomationAgent {
+ 
+   async queueScheduledContent(input = {}) {
+     const strategy = await this.db.getChannelStrategy();
+-    if (strategy?.status === 'active') {
+-      const weeklyOutput = await this.db.getRow(
+-        `SELECT COUNT(*) AS count FROM generation_jobs
+-         WHERE source = 'autonomous_operator' AND status = 'completed'
+-         AND created_at >= datetime('now', '-7 days')`
++    if (strategy?.status === 'active') return this.startProductionBatch(strategy);
++    if (strategy?.status === 'paused') return null;
++    return this.startGenerationJob(input);
++  }
++
++  async startProductionBatch(strategy, approval = {}) {
++    const extraLong = approval?.extraLong ?? 0;
++    const extraShorts = approval?.extraShorts ?? 0;
++    if (!Number.isInteger(extraLong) || extraLong < 0 || extraLong > 3 ||
++        !Number.isInteger(extraShorts) || extraShorts < 0 || extraShorts > 6) {
++      throw new Error('Approve 0–3 extra long-form videos and 0–6 extra Shorts');
++    }
++    if (await this.db.getActiveOperatorRun() || this.autonomous.activeRuns.size || this.activeJobs.size) return null;
++
++    const longLimit = Number(await this.db.getSetting('daily_long_form_quota') ?? 2) + extraLong;
++    const shortsLimit = Number(await this.db.getSetting('daily_shorts_quota') ?? 4) + extraShorts;
++    const count = Math.max(0, Math.min(5, longLimit - await this.countRecentLongForm()));
++    if (!count && !extraShorts) return null;
++
++    return this.autonomous.start({
++      ...strategy,
++      videos_per_run: count,
++      productionLimits: { longLimit, shortsLimit, plannedLong: count }
++    });
++  }
++
++  async countRecentLongForm() {
++    const recent = await this.db.getRow(
++      `SELECT COUNT(*) AS count FROM generation_jobs
++       WHERE source = 'autonomous_operator' AND status = 'completed'
++         AND datetime(completed_at) > datetime('now', '-24 hours')`
++    );
++    return Number(recent.count);
++  }
++
++  async renderBatchShorts(jobs, limits, checkCancelled) {
++    const recent = await this.db.getRow(
++      `SELECT COUNT(*) AS count FROM shorts_clips
++       WHERE datetime(rendered_at) > datetime('now', '-24 hours')`
++    );
++    let remaining = Math.max(0, limits.shortsLimit - Number(recent.count));
++    const requested = remaining;
++    const sources = jobs.filter(job => job.productionId);
++    if (limits.plannedLong === 0 && remaining) {
++      const recentProductions = await this.db.getAllRows(
++        `SELECT DISTINCT production_id AS productionId FROM generation_jobs
++         WHERE source = 'autonomous_operator' AND status = 'completed' AND production_id IS NOT NULL
++         ORDER BY datetime(completed_at) DESC LIMIT 10`
+       );
+-      const remaining = Math.max(1, strategy.cadence_per_week - Number(weeklyOutput?.count || 0));
+-      return this.autonomous.start({
+-        ...strategy,
+-        videos_per_run: Math.min(strategy.videos_per_run, remaining)
+-      });
++      sources.push(...recentProductions);
+     }
+-    return this.startGenerationJob(input);
++    const errors = [];
++
++    for (const [index, job] of sources.entries()) {
++      if (!remaining) break;
++      await checkCancelled();
++      const count = Math.min(5, Math.ceil(remaining / (sources.length - index)));
++      let clips;
++      try {
++        clips = await this.shorts.propose(job.productionId, { count, append: true });
++      } catch (error) {
++        errors.push(error.message);
++        continue;
++      }
++      const pending = clips.filter(clip => ['proposed', 'failed', 'rendering'].includes(clip.status));
++      for (const clip of pending.slice(0, count)) {
++        await checkCancelled();
++        try {
++          await this.shorts.render(job.productionId, clip.id);
++          remaining--;
++        } catch (error) {
++          errors.push(error.message);
++        }
++      }
++    }
++    return { rendered: requested - remaining, remaining, errors };
+   }
+ 
+   async runGenerationJob(jobId, input) {
+diff --git a/schedules/daily-automation.js b/schedules/daily-automation.js
+index f699a56..b733067 100644
+--- a/schedules/daily-automation.js
++++ b/schedules/daily-automation.js
+@@ -37,6 +37,15 @@ class DailyAutomation {
+       }, { scheduled: false })
+     );
+ 
++    this.scheduledTasks.set('operator-quota-check',
++      cron.schedule('15 * * * *', async () => {
++        if (this.isEnabled && this.generateContent &&
++            (await this.db.getChannelStrategy())?.status === 'active') {
++          await this.runDailyContentGeneration();
++        }
++      }, { scheduled: false })
++    );
++
+     // Publishing queue processing every 15 minutes
+     this.scheduledTasks.set('publish-queue-processing',
+       cron.schedule('*/15 * * * *', async () => {
+@@ -123,6 +132,7 @@ class DailyAutomation {
+ 
+       if (this.generateContent) {
+         const job = await this.generateContent({ source: 'scheduler' });
++        if (!job) return;
+         await this.db.setSetting('last_content_generation', new Date().toISOString());
+         timer.end();
+         this.logger.success(`Daily content generation queued: ${job.id}`);
+@@ -186,33 +196,15 @@ class DailyAutomation {
+   }
+ 
+   async shouldGenerateContentToday() {
+-    // Check content buffer
++    const channelStrategy = this.db.getChannelStrategy ? await this.db.getChannelStrategy() : null;
++    if (channelStrategy?.status === 'active' && this.generateContent) return true;
++    if (channelStrategy?.status === 'paused') return false;
++
+     const upcomingContent = await this.agents.publishing.getUpcomingSchedule(3);
+     const bufferDays = parseInt(await this.db.getSetting('content_buffer_days')) || 3;
+-    
+-    // Check if we have enough content scheduled
+-    if (upcomingContent.length >= bufferDays) {
+-      return false;
+-    }
++    if (upcomingContent.length >= bufferDays) return false;
+ 
+-    // Check posting frequency settings
+     const lastGeneration = await this.db.getSetting('last_content_generation');
+-    const channelStrategy = this.db.getChannelStrategy ? await this.db.getChannelStrategy() : null;
+-
+-    if (channelStrategy?.status === 'active') {
+-      const weeklyOutput = await this.db.getRow(
+-        `SELECT COUNT(*) AS count FROM generation_jobs
+-         WHERE source = 'autonomous_operator' AND status = 'completed'
+-         AND created_at >= datetime('now', '-7 days')`
+-      );
+-      if (Number(weeklyOutput?.count || 0) >= channelStrategy.cadence_per_week) return false;
+-      if (!lastGeneration) return true;
+-      const daysSinceLastGeneration = Math.floor(
+-        (new Date() - new Date(lastGeneration)) / (1000 * 60 * 60 * 24)
+-      );
+-      return daysSinceLastGeneration >= 1;
+-    }
+-
+     const frequency = await this.db.getSetting('posting_frequency') || 'daily';
+     
+     if (lastGeneration) {
+diff --git a/utils/autonomous-channel-operator.js b/utils/autonomous-channel-operator.js
+index 36f7f6e..0eafccd 100644
+--- a/utils/autonomous-channel-operator.js
++++ b/utils/autonomous-channel-operator.js
+@@ -7,6 +7,9 @@ class AutonomousChannelOperator {
+     this.startGenerationJob = options.startGenerationJob;
+     this.resumeGenerationJob = options.resumeGenerationJob;
+     this.waitForGenerationJob = options.waitForGenerationJob;
++    this.countRecentLongForm = options.countRecentLongForm;
++    this.renderBatchShorts = options.renderBatchShorts;
++    this.starting = false;
+     this.notify = options.notify || (async () => null);
+     this.logger = new Logger('AutonomousOperator');
+     this.activeRuns = new Map();
+@@ -18,19 +21,31 @@ class AutonomousChannelOperator {
+       error.status = 409;
+       throw error;
+     }
+-    const active = await this.db.getActiveOperatorRun();
+-    if (active || this.activeRuns.size) {
+-      const error = new Error('An autonomous operator run is already active');
++    if (this.starting) {
++      const error = new Error('An autonomous operator run is already starting');
+       error.status = 409;
+       throw error;
+     }
++    this.starting = true;
++    try {
++      const active = await this.db.getActiveOperatorRun();
++      if (active || this.activeRuns.size) {
++        const error = new Error('An autonomous operator run is already active');
++        error.status = 409;
++        throw error;
++      }
+ 
+-    const run = await this.db.createOperatorRun(strategy.id);
+-    const work = this.execute(run.id, strategy)
+-      .catch(error => this.logger.error(`Operator run ${run.id} failed:`, error))
+-      .finally(() => this.activeRuns.delete(run.id));
+-    this.activeRuns.set(run.id, work);
+-    return run;
++      const run = await this.db.createOperatorRun(strategy.id, strategy.productionLimits
++        ? { productionLimits: strategy.productionLimits }
++        : {});
++      const work = this.execute(run.id, strategy)
++        .catch(error => this.logger.error(`Operator run ${run.id} failed:`, error))
++        .finally(() => this.activeRuns.delete(run.id));
++      this.activeRuns.set(run.id, work);
++      return run;
++    } finally {
++      this.starting = false;
++    }
+   }
+ 
+   async resume(runId, strategy) {
+@@ -84,10 +99,15 @@ class AutonomousChannelOperator {
+         cancelRequested: false,
+         completedAt: null
+       });
+-      if (!plan.length) {
+-        ({ research, plan } = await this.researchAndPlan(strategy));
++      const limits = stored?.research?.productionLimits || strategy.productionLimits;
++      if (!plan.length && limits?.plannedLong !== 0) {
++        ({ research, plan } = await this.researchAndPlan(limits
++          ? { ...strategy, videos_per_run: limits.plannedLong }
++          : strategy));
++        if (limits) plan = plan.slice(0, limits.plannedLong);
+       }
+-      if (!plan.length) throw new Error('Research did not produce any usable content ideas');
++      if (limits) research.productionLimits = limits;
++      if (!plan.length && limits?.plannedLong !== 0) throw new Error('Research did not produce any usable content ideas');
+       await this.assertNotCancelled(runId);
+       await this.update(runId, { stage: 'planning', progress: 20, research, plan });
+ 
+@@ -96,6 +116,9 @@ class AutonomousChannelOperator {
+         const item = plan[index];
+         let record = generatedJobs[index];
+         if (record?.status === 'completed') continue;
++        if (limits && this.countRecentLongForm && await this.countRecentLongForm() >= limits.longLimit) {
++          throw new Error('The 24-hour long-form quota has been reached. Resume when capacity is available.');
++        }
+         let ideaId = record?.ideaId;
+         if (!record) {
+           const idea = await this.db.createContentIdea({
+@@ -169,13 +192,19 @@ class AutonomousChannelOperator {
+       const completed = generatedJobs.filter(job => job.status === 'completed');
+       const needsReview = completed.filter(job => ['needs_review', 'needs_attention'].includes(job.reviewStatus));
+       const failed = generatedJobs.filter(job => job.status !== 'completed');
++      const shorts = research.productionLimits && this.renderBatchShorts
++        ? await this.renderBatchShorts(completed, research.productionLimits, () => this.assertNotCancelled(runId))
++        : null;
++      const hasIssues = failed.length || shorts?.remaining || shorts?.errors.length ||
++        (limits && completed.length < limits.plannedLong);
+       const allFailed = completed.length === 0 && failed.length > 0;
+-      const status = allFailed ? 'failed' : needsReview.length ? 'waiting_review' : failed.length ? 'completed_with_issues' : 'completed';
++      const status = allFailed ? 'failed' : hasIssues ? 'completed_with_issues' : needsReview.length ? 'waiting_review' : 'completed';
+       const summary = {
+         planned: plan.length,
+         generated: completed.length,
+         needsReview: needsReview.length,
+-        failed: failed.length
++        failed: failed.length,
++        ...(shorts && { shorts })
+       };
+       await this.update(runId, {
+         status,
+@@ -183,14 +212,14 @@ class AutonomousChannelOperator {
+         progress: 100,
+         generatedJobs,
+         summary,
+-        error: allFailed ? 'Every planned video failed during generation' : null,
++        error: allFailed ? 'Every planned video failed during generation' : shorts?.errors.join(' | ') || null,
+         completedAt: new Date().toISOString()
+       });
+       await this.notify({
+         type: 'autonomous_run_complete',
+-        level: failed.length ? 'warning' : 'success',
++        level: hasIssues ? 'warning' : 'success',
+         title: needsReview.length ? 'Autonomous plan is ready for review' : 'Autonomous plan completed',
+-        message: `${completed.length} of ${plan.length} planned videos finished production.`,
++        message: `${completed.length} of ${plan.length} planned videos finished production.${shorts ? ` ${shorts.rendered} Shorts rendered.` : ''}`,
+         data: { runId, ...summary }
+       });
+     } catch (error) {
+diff --git a/utils/shorts-repurposing-service.js b/utils/shorts-repurposing-service.js
+index 701d72d..6ae8774 100644
+--- a/utils/shorts-repurposing-service.js
++++ b/utils/shorts-repurposing-service.js
+@@ -42,8 +42,9 @@ class ShortsRepurposingService {
+   async propose(productionId, input = {}) {
+     const bundle = await this.requireSource(productionId);
+     const existing = await this.db.listShortClips(productionId);
+-    if (existing.length && input.replace !== true) return existing;
+-    if (existing.some(clip => ['approved', 'scheduled', 'uploading', 'published', 'reconciliation_required'].includes(clip.status))) {
++    const append = input.append === true;
++    if (existing.length && !append && input.replace !== true) return existing;
++    if (!append && existing.some(clip => ['approved', 'scheduled', 'uploading', 'published', 'reconciliation_required'].includes(clip.status))) {
+       const error = new Error('Approved, scheduled, or published Shorts cannot be replaced');
+       error.status = 409;
+       throw error;
+@@ -62,10 +63,18 @@ class ShortsRepurposingService {
+     }
+ 
+     const sourceTitle = bundle.editorData?.title || bundle.seo?.title || bundle.script?.title || bundle.strategy?.topic || 'Untitled video';
+-    const windows = this.selectWindows(scenes, count);
++    const pending = existing.filter(clip => ['proposed', 'failed', 'rendering'].includes(clip.status)).length;
++    if (append && pending >= count) return existing;
++    const windows = append
++      ? this.selectWindows(scenes, 5)
++        .filter(window => !existing.some(clip => Math.abs(clip.startSeconds - window.startSeconds) < 0.1))
++        .slice(0, Math.min(count - pending, Math.max(0, 5 - existing.length)))
++      : this.selectWindows(scenes, count);
++    const firstPosition = append ? Math.max(-1, ...existing.map(clip => clip.position)) + 1 : 0;
+     const baseTime = this.nextPublishBase(bundle);
+     const inheritedEvidence = this.inheritedEvidence(bundle);
+-    const clips = windows.map((window, position) => {
++    const clips = windows.map((window, index) => {
++      const position = firstPosition + index;
+       const lead = window.scenes[0];
+       const hook = sentence(lead.scriptText) || lead.label || sourceTitle;
+       const title = truncate(hook, 96);
+@@ -86,7 +95,7 @@ class ShortsRepurposingService {
+         inheritedEvidence
+       };
+     });
+-    return this.db.replaceShortClips(productionId, clips);
++    return append ? this.db.appendShortClips(productionId, clips) : this.db.replaceShortClips(productionId, clips);
+   }
+ 
+   selectWindows(scenes, requestedCount) {

@@ -37,6 +37,15 @@ class DailyAutomation {
       }, { scheduled: false })
     );
 
+    this.scheduledTasks.set('operator-quota-check',
+      cron.schedule('15 * * * *', async () => {
+        if (this.isEnabled && this.generateContent &&
+            (await this.db.getChannelStrategy())?.status === 'active') {
+          await this.runDailyContentGeneration();
+        }
+      }, { scheduled: false })
+    );
+
     // Publishing queue processing every 15 minutes
     this.scheduledTasks.set('publish-queue-processing',
       cron.schedule('*/15 * * * *', async () => {
@@ -123,6 +132,7 @@ class DailyAutomation {
 
       if (this.generateContent) {
         const job = await this.generateContent({ source: 'scheduler' });
+        if (!job) return;
         await this.db.setSetting('last_content_generation', new Date().toISOString());
         timer.end();
         this.logger.success(`Daily content generation queued: ${job.id}`);
@@ -186,33 +196,15 @@ class DailyAutomation {
   }
 
   async shouldGenerateContentToday() {
-    // Check content buffer
+    const channelStrategy = this.db.getChannelStrategy ? await this.db.getChannelStrategy() : null;
+    if (channelStrategy?.status === 'active' && this.generateContent) return true;
+    if (channelStrategy?.status === 'paused') return false;
+
     const upcomingContent = await this.agents.publishing.getUpcomingSchedule(3);
     const bufferDays = parseInt(await this.db.getSetting('content_buffer_days')) || 3;
-    
-    // Check if we have enough content scheduled
-    if (upcomingContent.length >= bufferDays) {
-      return false;
-    }
+    if (upcomingContent.length >= bufferDays) return false;
 
-    // Check posting frequency settings
     const lastGeneration = await this.db.getSetting('last_content_generation');
-    const channelStrategy = this.db.getChannelStrategy ? await this.db.getChannelStrategy() : null;
-
-    if (channelStrategy?.status === 'active') {
-      const weeklyOutput = await this.db.getRow(
-        `SELECT COUNT(*) AS count FROM generation_jobs
-         WHERE source = 'autonomous_operator' AND status = 'completed'
-         AND created_at >= datetime('now', '-7 days')`
-      );
-      if (Number(weeklyOutput?.count || 0) >= channelStrategy.cadence_per_week) return false;
-      if (!lastGeneration) return true;
-      const daysSinceLastGeneration = Math.floor(
-        (new Date() - new Date(lastGeneration)) / (1000 * 60 * 60 * 24)
-      );
-      return daysSinceLastGeneration >= 1;
-    }
-
     const frequency = await this.db.getSetting('posting_frequency') || 'daily';
     
     if (lastGeneration) {

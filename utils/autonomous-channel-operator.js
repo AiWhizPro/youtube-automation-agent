@@ -7,6 +7,9 @@ class AutonomousChannelOperator {
     this.startGenerationJob = options.startGenerationJob;
     this.resumeGenerationJob = options.resumeGenerationJob;
     this.waitForGenerationJob = options.waitForGenerationJob;
+    this.countRecentLongForm = options.countRecentLongForm;
+    this.renderBatchShorts = options.renderBatchShorts;
+    this.starting = false;
     this.notify = options.notify || (async () => null);
     this.logger = new Logger('AutonomousOperator');
     this.activeRuns = new Map();
@@ -18,19 +21,31 @@ class AutonomousChannelOperator {
       error.status = 409;
       throw error;
     }
-    const active = await this.db.getActiveOperatorRun();
-    if (active || this.activeRuns.size) {
-      const error = new Error('An autonomous operator run is already active');
+    if (this.starting) {
+      const error = new Error('An autonomous operator run is already starting');
       error.status = 409;
       throw error;
     }
+    this.starting = true;
+    try {
+      const active = await this.db.getActiveOperatorRun();
+      if (active || this.activeRuns.size) {
+        const error = new Error('An autonomous operator run is already active');
+        error.status = 409;
+        throw error;
+      }
 
-    const run = await this.db.createOperatorRun(strategy.id);
-    const work = this.execute(run.id, strategy)
-      .catch(error => this.logger.error(`Operator run ${run.id} failed:`, error))
-      .finally(() => this.activeRuns.delete(run.id));
-    this.activeRuns.set(run.id, work);
-    return run;
+      const run = await this.db.createOperatorRun(strategy.id, strategy.productionLimits
+        ? { productionLimits: strategy.productionLimits }
+        : {});
+      const work = this.execute(run.id, strategy)
+        .catch(error => this.logger.error(`Operator run ${run.id} failed:`, error))
+        .finally(() => this.activeRuns.delete(run.id));
+      this.activeRuns.set(run.id, work);
+      return run;
+    } finally {
+      this.starting = false;
+    }
   }
 
   async resume(runId, strategy) {
@@ -84,10 +99,15 @@ class AutonomousChannelOperator {
         cancelRequested: false,
         completedAt: null
       });
-      if (!plan.length) {
-        ({ research, plan } = await this.researchAndPlan(strategy));
+      const limits = stored?.research?.productionLimits || strategy.productionLimits;
+      if (!plan.length && limits?.plannedLong !== 0) {
+        ({ research, plan } = await this.researchAndPlan(limits
+          ? { ...strategy, videos_per_run: limits.plannedLong }
+          : strategy));
+        if (limits) plan = plan.slice(0, limits.plannedLong);
       }
-      if (!plan.length) throw new Error('Research did not produce any usable content ideas');
+      if (limits) research.productionLimits = limits;
+      if (!plan.length && limits?.plannedLong !== 0) throw new Error('Research did not produce any usable content ideas');
       await this.assertNotCancelled(runId);
       await this.update(runId, { stage: 'planning', progress: 20, research, plan });
 
@@ -96,6 +116,9 @@ class AutonomousChannelOperator {
         const item = plan[index];
         let record = generatedJobs[index];
         if (record?.status === 'completed') continue;
+        if (limits && this.countRecentLongForm && await this.countRecentLongForm() >= limits.longLimit) {
+          throw new Error('The 24-hour long-form quota has been reached. Resume when capacity is available.');
+        }
         let ideaId = record?.ideaId;
         if (!record) {
           const idea = await this.db.createContentIdea({
@@ -169,13 +192,19 @@ class AutonomousChannelOperator {
       const completed = generatedJobs.filter(job => job.status === 'completed');
       const needsReview = completed.filter(job => ['needs_review', 'needs_attention'].includes(job.reviewStatus));
       const failed = generatedJobs.filter(job => job.status !== 'completed');
+      const shorts = research.productionLimits && this.renderBatchShorts
+        ? await this.renderBatchShorts(completed, research.productionLimits, () => this.assertNotCancelled(runId))
+        : null;
+      const hasIssues = failed.length || shorts?.remaining || shorts?.errors.length ||
+        (limits && completed.length < limits.plannedLong);
       const allFailed = completed.length === 0 && failed.length > 0;
-      const status = allFailed ? 'failed' : needsReview.length ? 'waiting_review' : failed.length ? 'completed_with_issues' : 'completed';
+      const status = allFailed ? 'failed' : hasIssues ? 'completed_with_issues' : needsReview.length ? 'waiting_review' : 'completed';
       const summary = {
         planned: plan.length,
         generated: completed.length,
         needsReview: needsReview.length,
-        failed: failed.length
+        failed: failed.length,
+        ...(shorts && { shorts })
       };
       await this.update(runId, {
         status,
@@ -183,14 +212,14 @@ class AutonomousChannelOperator {
         progress: 100,
         generatedJobs,
         summary,
-        error: allFailed ? 'Every planned video failed during generation' : null,
+        error: allFailed ? 'Every planned video failed during generation' : shorts?.errors.join(' | ') || null,
         completedAt: new Date().toISOString()
       });
       await this.notify({
         type: 'autonomous_run_complete',
-        level: failed.length ? 'warning' : 'success',
+        level: hasIssues ? 'warning' : 'success',
         title: needsReview.length ? 'Autonomous plan is ready for review' : 'Autonomous plan completed',
-        message: `${completed.length} of ${plan.length} planned videos finished production.`,
+        message: `${completed.length} of ${plan.length} planned videos finished production.${shorts ? ` ${shorts.rendered} Shorts rendered.` : ''}`,
         data: { runId, ...summary }
       });
     } catch (error) {

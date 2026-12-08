@@ -84,6 +84,8 @@ class YouTubeAutomationAgent {
         startGenerationJob: input => this.startGenerationJob(input),
         resumeGenerationJob: (jobId, options) => this.resumeGenerationJob(jobId, options),
         waitForGenerationJob: jobId => this.waitForGenerationJob(jobId),
+        countRecentLongForm: () => this.countRecentLongForm(),
+        renderBatchShorts: (jobs, limits, checkCancelled) => this.renderBatchShorts(jobs, limits, checkCancelled),
         notify: notification => this.operator.notify(notification)
       });
       this.activation = new ActivationMetrics(this.db);
@@ -331,13 +333,9 @@ class YouTubeAutomationAgent {
     }
     const defaultLength = text('defaultLength', current.default_length || 'medium', 20).toLowerCase();
     const status = text('status', current.status || 'draft', 20).toLowerCase();
-    const primaryKpi = text('primaryKpi', current.primary_kpi || 'views', 30).toLowerCase();
     const outcomeCurrency = text('outcomeCurrency', current.outcome_currency || 'USD', 3).toUpperCase();
     if (!['short', 'medium', 'long'].includes(defaultLength)) throw new Error('defaultLength is not supported');
     if (!['draft', 'active', 'paused'].includes(status)) throw new Error('status must be draft, active, or paused');
-    if (!['views', 'watch_hours', 'subscribers', 'engagement', 'revenue'].includes(primaryKpi)) {
-      throw new Error('primaryKpi is not supported');
-    }
     if (!/^[A-Z]{3}$/.test(outcomeCurrency)) throw new Error('outcomeCurrency must be a three-letter currency code');
     const optionalNumber = (key, fallback, min, max) => {
       const raw = body[key] ?? fallback;
@@ -359,9 +357,6 @@ class YouTubeAutomationAgent {
       defaultFormat,
       defaultLength,
       successMetric: text('successMetric', current.success_metric, 300),
-      primaryKpi,
-      targetValue: optionalNumber('targetValue', current.target_value, 0.01, 1000000000),
-      targetWindowDays: integer('targetWindowDays', current.target_window_days || 28, 7, 365),
       monthlyBudget: optionalNumber('monthlyBudget', current.monthly_budget, 0, 10000000),
       outcomeCurrency,
       constraints: text('constraints', current.constraints, 2000),
@@ -519,10 +514,13 @@ class YouTubeAutomationAgent {
             ? this.experiments.getSummary()
             : Promise.resolve({ experiments: [], candidates: [], activeCount: 0, awaitingDecisionCount: 0, evidencePolicy: 'Finish setup to create a controlled growth experiment.' })
         ]);
+        const campaign = channelStrategy?.campaign_start_date && this.agents.analytics?.getChannelCampaignProgress
+          ? await this.agents.analytics.getChannelCampaignProgress(channelStrategy)
+          : null;
         if (this.telemetry) void this.telemetry.sync(activation);
         res.json({
           stats, jobs, pipeline, schedule, events, notifications, profile, settings, ideas, analytics, learning, activation,
-          channelStrategy, operatorRuns, readiness, engagement, experiments,
+          channelStrategy, campaign, operatorRuns, readiness, engagement, experiments,
           system: {
             version,
             initialized: this.isInitialized,
@@ -647,7 +645,8 @@ class YouTubeAutomationAgent {
     this.app.post('/api/content/:productionId/shorts/propose', protect, async (req, res) => {
       try {
         if (!this.shorts) return res.status(503).json({ error: 'Shorts repurposing requires completed setup' });
-        const result = await this.shorts.propose(req.params.productionId, req.body || {});
+        const { count, replace } = req.body || {};
+        const result = await this.shorts.propose(req.params.productionId, { count, replace });
         return res.json({ success: true, result });
       } catch (error) {
         return res.status(error.status || 400).json({ success: false, error: error.message, code: error.code });
@@ -888,7 +887,8 @@ class YouTubeAutomationAgent {
         const current = await this.db.getChannelStrategy() || {};
         const strategy = this.validateChannelStrategy({ ...(req.body || {}), status: 'active' }, current);
         const saved = await this.db.saveChannelStrategy(strategy);
-        const run = await this.autonomous.start(saved);
+        const run = await this.startProductionBatch(saved, req.body?.productionApproval);
+        if (!run) return res.status(409).json({ success: false, error: 'The 24-hour long-form quota has been reached' });
         return res.status(202).json({ success: true, result: run });
       } catch (error) {
         return res.status(error.status || 400).json({ success: false, error: error.message });
@@ -1383,19 +1383,82 @@ class YouTubeAutomationAgent {
 
   async queueScheduledContent(input = {}) {
     const strategy = await this.db.getChannelStrategy();
-    if (strategy?.status === 'active') {
-      const weeklyOutput = await this.db.getRow(
-        `SELECT COUNT(*) AS count FROM generation_jobs
-         WHERE source = 'autonomous_operator' AND status = 'completed'
-         AND created_at >= datetime('now', '-7 days')`
-      );
-      const remaining = Math.max(1, strategy.cadence_per_week - Number(weeklyOutput?.count || 0));
-      return this.autonomous.start({
-        ...strategy,
-        videos_per_run: Math.min(strategy.videos_per_run, remaining)
-      });
-    }
+    if (strategy?.status === 'active') return this.startProductionBatch(strategy);
+    if (strategy?.status === 'paused') return null;
     return this.startGenerationJob(input);
+  }
+
+  async startProductionBatch(strategy, approval = {}) {
+    const extraLong = approval?.extraLong ?? 0;
+    const extraShorts = approval?.extraShorts ?? 0;
+    if (!Number.isInteger(extraLong) || extraLong < 0 || extraLong > 3 ||
+        !Number.isInteger(extraShorts) || extraShorts < 0 || extraShorts > 6) {
+      throw new Error('Approve 0–3 extra long-form videos and 0–6 extra Shorts');
+    }
+    if (await this.db.getActiveOperatorRun() || this.autonomous.activeRuns.size || this.activeJobs.size) return null;
+
+    const longLimit = Number(await this.db.getSetting('daily_long_form_quota') ?? 2) + extraLong;
+    const shortsLimit = Number(await this.db.getSetting('daily_shorts_quota') ?? 4) + extraShorts;
+    const count = Math.max(0, Math.min(5, longLimit - await this.countRecentLongForm()));
+    if (!count && !extraShorts) return null;
+
+    return this.autonomous.start({
+      ...strategy,
+      videos_per_run: count,
+      productionLimits: { longLimit, shortsLimit, plannedLong: count }
+    });
+  }
+
+  async countRecentLongForm() {
+    const recent = await this.db.getRow(
+      `SELECT COUNT(*) AS count FROM generation_jobs
+       WHERE source = 'autonomous_operator' AND status = 'completed'
+         AND datetime(completed_at) > datetime('now', '-24 hours')`
+    );
+    return Number(recent.count);
+  }
+
+  async renderBatchShorts(jobs, limits, checkCancelled) {
+    const recent = await this.db.getRow(
+      `SELECT COUNT(*) AS count FROM shorts_clips
+       WHERE datetime(rendered_at) > datetime('now', '-24 hours')`
+    );
+    let remaining = Math.max(0, limits.shortsLimit - Number(recent.count));
+    const requested = remaining;
+    const sources = jobs.filter(job => job.productionId);
+    if (limits.plannedLong === 0 && remaining) {
+      const recentProductions = await this.db.getAllRows(
+        `SELECT DISTINCT production_id AS productionId FROM generation_jobs
+         WHERE source = 'autonomous_operator' AND status = 'completed' AND production_id IS NOT NULL
+         ORDER BY datetime(completed_at) DESC LIMIT 10`
+      );
+      sources.push(...recentProductions);
+    }
+    const errors = [];
+
+    for (const [index, job] of sources.entries()) {
+      if (!remaining) break;
+      await checkCancelled();
+      const count = Math.min(5, Math.ceil(remaining / (sources.length - index)));
+      let clips;
+      try {
+        clips = await this.shorts.propose(job.productionId, { count, append: true });
+      } catch (error) {
+        errors.push(error.message);
+        continue;
+      }
+      const pending = clips.filter(clip => ['proposed', 'failed', 'rendering'].includes(clip.status));
+      for (const clip of pending.slice(0, count)) {
+        await checkCancelled();
+        try {
+          await this.shorts.render(job.productionId, clip.id);
+          remaining--;
+        } catch (error) {
+          errors.push(error.message);
+        }
+      }
+    }
+    return { rendered: requested - remaining, remaining, errors };
   }
 
   async runGenerationJob(jobId, input) {

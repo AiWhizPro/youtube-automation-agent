@@ -43,8 +43,9 @@ class ShortsRepurposingService {
   async propose(productionId, input = {}) {
     const bundle = await this.requireSource(productionId);
     const existing = await this.db.listShortClips(productionId);
-    if (existing.length && input.replace !== true) return existing;
-    if (existing.some(clip => ['approved', 'scheduled', 'uploading', 'published', 'reconciliation_required'].includes(clip.status))) {
+    const append = input.append === true;
+    if (existing.length && !append && input.replace !== true) return existing;
+    if (!append && existing.some(clip => ['approved', 'scheduled', 'uploading', 'published', 'reconciliation_required'].includes(clip.status))) {
       const error = new Error('Approved, scheduled, or published Shorts cannot be replaced');
       error.status = 409;
       throw error;
@@ -63,10 +64,18 @@ class ShortsRepurposingService {
     }
 
     const sourceTitle = bundle.editorData?.title || bundle.seo?.title || bundle.script?.title || bundle.strategy?.topic || 'Untitled video';
-    const windows = this.selectWindows(scenes, count);
+    const pending = existing.filter(clip => ['proposed', 'failed', 'rendering'].includes(clip.status)).length;
+    if (append && pending >= count) return existing;
+    const windows = append
+      ? this.selectWindows(scenes, 5)
+        .filter(window => !existing.some(clip => Math.abs(clip.startSeconds - window.startSeconds) < 0.1))
+        .slice(0, Math.min(count - pending, Math.max(0, 5 - existing.length)))
+      : this.selectWindows(scenes, count);
+    const firstPosition = append ? Math.max(-1, ...existing.map(clip => clip.position)) + 1 : 0;
     const baseTime = this.nextPublishBase(bundle);
     const inheritedEvidence = this.inheritedEvidence(bundle);
-    const clips = windows.map((window, position) => {
+    const clips = windows.map((window, index) => {
+      const position = firstPosition + index;
       const lead = window.scenes[0];
       const hook = sentence(lead.scriptText) || lead.label || sourceTitle;
       const title = truncate(hook, 96);
@@ -87,7 +96,7 @@ class ShortsRepurposingService {
         inheritedEvidence
       };
     });
-    return this.db.replaceShortClips(productionId, clips);
+    return append ? this.db.appendShortClips(productionId, clips) : this.db.replaceShortClips(productionId, clips);
   }
 
   selectWindows(scenes, requestedCount) {
